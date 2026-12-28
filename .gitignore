@@ -1,0 +1,15 @@
+/target/
+__pycache__/
+*.pyc
+*.img
+*.rom
+*.bin
+*.nsr
+*.cmtest
+*.fd
+*.zip
+*.log
+*.iso
+*.pem
+*.key
+.env

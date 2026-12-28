@@ -1,0 +1,32 @@
+// Built only with chain.py's synthetic descriptor. Run in the disposable guest.
+pub fn fat_probe() {
+    struct Mock;
+    impl Reader for Mock {
+        fn check(&mut self, parent: &Path) -> backup::Result<Context> {
+            assert_eq!(parent, Path::new("/backup"));
+            Ok(Context {
+                device: [17; 32],
+                origin: Origin::LiveDummy,
+            })
+        }
+        fn read_full(&mut self, _: u8) -> backup::Result<Vec<u8>> {
+            let mut image = vec![165; FULL];
+            image[..SIZE].copy_from_slice(include_bytes!("../../A"));
+            Ok(image)
+        }
+    }
+
+    let path = Path::new("/backup/check-000001.nsr");
+    let staged = path.with_extension("nsr.partial");
+    let receipt = backup::capture_with(&mut Mock, path, live::publish).unwrap();
+    assert!(!staged.exists());
+    fs::write(&staged, b"collision").unwrap();
+    assert_eq!(live::publish(&staged, path), Err(Error::Exists));
+    let alias = Path::new("/backup/CHECK-000001.NSR");
+    assert_eq!(live::publish(&staged, alias), Err(Error::Exists));
+    assert_eq!(fs::read(&staged).unwrap(), b"collision");
+    fs::remove_file(staged).unwrap();
+    assert_eq!(backup::verify(path, receipt.context).unwrap(), receipt);
+    File::open("/backup").unwrap().sync_all().unwrap();
+    println!("NSR-FAT-OK");
+}

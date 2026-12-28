@@ -1,0 +1,354 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestChain(t *testing.T) {
+	put := func(p string, b []byte) {
+		if e := os.WriteFile(p, b, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	read := func(p string) []byte {
+		b, e := os.ReadFile(p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	os.Mkdir("usb", 0700)
+	put("board", []byte("HCN100-MI2"))
+	put("identity", []byte("1"))
+	put("ports", []byte("1"))
+	put("boot", []byte("one"))
+	a := append(read("A"), bytes.Repeat([]byte{165}, 16777216-4096)...)
+	put("chip", a)
+	_, lan, _ = net.ParseCIDR("192.168.3.0/24")
+	session, next = token(), token()
+	var lastState string
+	post := func(op string) string {
+		r := httptest.NewRequest("POST", "http://nas-recovery.local:3333/"+op, nil)
+		r.RemoteAddr = "192.168.3.4:8899"
+		r.Header.Set("Origin", "http://nas-recovery.local:3333")
+		r.Header.Set("X-Live", "1")
+		r.Header.Set("X-Once", next)
+		r.AddCookie(&http.Cookie{Name: "nsr-live", Value: session})
+		w := httptest.NewRecorder()
+		panel(w, r)
+		if w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+		if currentStage(session) != "" || strings.Contains(w.Body.String(), "@NSR:") {
+			t.Fatal("unexpected progress after", op)
+		}
+		lastState = w.Header().Get("X-BIOS-State")
+		return w.Body.String()
+	}
+	const diskWarning = "Внимание! Обнаружены SATA-диски."
+	connected := false
+	checkWarning := func(reply string) {
+		t.Helper()
+		want := 0
+		if connected {
+			want = 1
+		}
+		if strings.Count(reply, diskWarning) != want ||
+			strings.Contains(reply, "DISKS-OUT") || strings.Contains(reply, "Отключите диски") {
+			t.Fatal("wrong SATA warning", reply)
+		}
+		if connected && !strings.Contains(english(reply), "Warning! SATA drives detected.") {
+			t.Fatal("missing English warning")
+		}
+	}
+	start := func(op string) string {
+		reply := post(op)
+		if !strings.Contains(reply, "CONFIRM-") {
+			t.Fatal(op, reply)
+		}
+		checkWarning(reply)
+		return reply[strings.LastIndex(reply, "CONFIRM-"):]
+	}
+	check := func(ok bool, msg string) {
+		t.Helper()
+		if !ok {
+			t.Fatal(msg)
+		}
+	}
+	expect := func(got, want string) { t.Helper(); check(strings.Contains(got, want), want+" absent: "+got) }
+	writes := func() int { return bytes.Count(read("trace"), []byte("descriptor\n")) }
+	resume := func(want string) {
+		t.Helper()
+		writesBefore := writes()
+		expect(post("resume"), "Вход выполнен")
+		check(lastState == want && writes() == writesBefore, "reload state: expected "+want+" got "+lastState)
+	}
+	restart := func(b, p string) {
+		verifiedBIOS.Store("")
+		os.Remove("nsr-pi.raw")
+		os.Remove("nsr-pi.checked")
+		put("boot", []byte(b))
+		put("ports", []byte(p))
+		session = token()
+		next = token()
+		failed = false
+	}
+	verify := func(reply string, expected []byte) {
+		t.Helper()
+		expect(reply, "PASS 16 MiB")
+		expect(reply, "OK SHA256=")
+		check(bytes.Equal(read("chip"), expected), "unexpected bytes")
+	}
+	put("board", []byte("Default string"))
+	pci := func(name, id string) {
+		d := "pci/" + name
+		if e := os.MkdirAll(d, 0700); e != nil {
+			t.Fatal(e)
+		}
+		put(d+"/vendor", []byte("0x8086"))
+		put(d+"/device", []byte(id))
+	}
+	pci("ahci", "0x54d3")
+	pci("spi", "0x54a4")
+	check(os.MkdirAll("block/usb", 0700) == nil, "unrelated USB drive")
+	diagnose := func() string {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "http://nas-recovery.local:3333/status", nil)
+		r.RemoteAddr = "192.168.3.4:8899"
+		panel(w, r)
+		check(w.Code == 200, "public status")
+		return w.Body.String()
+	}
+	put("cpu", []byte("Intel N100"))
+	put("date", []byte("05/08/2024"))
+	put("revision", []byte("Default string"))
+	for _, v := range []string{"1", "3"} {
+		put("ports", []byte(v))
+		report := diagnose()
+		expect(report, "Intel N100")
+		expect(report, "PI=0x0"+v)
+		expect(report, "read=1")
+	}
+	put("board", []byte("WTR R1"))
+	put("revision", []byte("private revision"))
+	put("date", []byte("11/29/2023"))
+	report := diagnose()
+	expect(report, "PI=0x03")
+	check(!strings.Contains(report, "private revision"), "revision leak")
+	pci("second", "0x54d3")
+	expect(diagnose(), "найдено 2")
+	expect(post("fix"), "найдено 2")
+	expect(post("backup"), "найдено 2")
+	pci("second", "0xffff")
+	if e := os.Remove("ports"); e != nil {
+		t.Fatal(e)
+	}
+	expect(diagnose(), "чтение AHCI BAR5")
+	expect(post("fix"), "СТОП")
+	expect(post("restore"), "СТОП")
+	check(!bytes.Contains(read("trace"), []byte("read\n")), "unexpected firmware read")
+	expect(post("backup"), "FD=")
+	check(bytes.Equal(read("usb/backup.nsr")[41:41+len(a)], a), "backup without PI")
+	check(bytes.Count(read("trace"), []byte("read\n")) == 2, "two full reads")
+	list := func(cookie string, code int) string {
+		r := httptest.NewRequest("GET", "http://nas-recovery.local:3333/copies", nil)
+		r.RemoteAddr = "192.168.3.4:8899"
+		r.Header.Set("X-Lang", "both")
+		r.AddCookie(&http.Cookie{Name: "nsr-live", Value: cookie})
+		w := httptest.NewRecorder()
+		panel(w, r)
+		check(w.Code == code, "copy list admission")
+		return w.Body.String()
+	}
+	list("stale", 403)
+	expect(list(session, 200), `"state":"A"`)
+	expect(post("backup"), "USB: backup-000001.nsr")
+	expect(list(session, 200), "backup-000001.nsr")
+	check(bytes.Equal(read("usb/backup.nsr"), read("usb/backup-000001.nsr")), "manual copy changed")
+	check(bytes.Equal([]byte(post("download-backup-000001")), read("usb/backup-000001.nsr")), "exact copy")
+	t.Log("separate manual copies, descriptor label A and authenticated download: PASS")
+	put("ports", []byte("4294967295"))
+	expect(diagnose(), "недостоверное значение")
+	expect(post("fix"), "PI вне профиля")
+	put("ports", []byte("1"))
+	put("cpu", []byte("Intel N150"))
+	expect(post("fix"), "Требуется Intel N100")
+	put("cpu", []byte("Intel N100"))
+	bad := bytes.Clone(a)
+	bad[4095] ^= 1
+	put("chip", bad)
+	expect(post("fix"), "Дескриптор SPI отличается")
+	check(writes() == 0 && task == nil, "unrecognized descriptor")
+	put("chip", a)
+	t.Log("N100 backup with unavailable PI, DMI-independent admission, N150/ambiguous PCI/invalid PI/changed FD refused: PASS")
+	// Run both sides of init's AHCI probe without real PCI or kernel access.
+	early := func(op string, ok bool) {
+		t.Helper()
+		out, e := exec.Command("./mock", op).CombinedOutput()
+		if (e == nil) != ok {
+			t.Fatalf("%s: %v %s", op, e, out)
+		}
+	}
+	early("capture-pi", true)
+	put("kernel-log", []byte("ahci ahci: 2/2 ports implemented (port mask 0x3)"))
+	early("confirm-pi", false)
+	expect(post("fix"), "СТОП")
+	put("kernel-log", []byte("ahci ahci: 1/2 ports implemented (port mask 0x1)"))
+	early("confirm-pi", true)
+	os.Remove("ports")
+	expect(diagnose(), "BAR5 + Linux (boot)")
+	put("boot", []byte("other"))
+	expect(post("fix"), "stale boot")
+	put("boot", []byte("one"))
+	t.Log("AHCI before driver, mismatch refused, verified mask without later BAR access, stale boot refused: PASS")
+	stale := start("fix")
+	first := read("usb/original-000001.nsr")
+	expect(post("cancel"), "Отменено до записи")
+	resume("A")
+	expect(post(stale), "отклонена")
+	put("board", []byte("Default string"))
+	put("revision", []byte("Default string"))
+	put("date", []byte("05/08/2024"))
+	start("fix")
+	task.deadline = time.Now().Add(-time.Second)
+	expect(post("CONFIRM-"+task.nonce), "Время истекло. Отменено")
+	check(writes() == 0, "cancel wrote")
+	// Simulate the parent closing its pipe before confirmation.
+	start("fix")
+	task.pipe.Close()
+	out, _ := io.ReadAll(task.out)
+	check(task.cmd.Wait() == nil && string(out) == "LIVE-CANCELLED\n", "no durable EOF cancellation")
+	task = nil
+	a[500000] ^= 1
+	put("chip", a)
+	put("board", []byte("WTR R1"))
+	put("date", []byte("11/29/2023"))
+	ticket := start("fix")
+	expect(post(stale), "подтверждение")
+	check(bytes.Equal(first, read("usb/original-000001.nsr")), "overwritten")
+	check(bytes.Equal(read("usb/original-000004.nsr")[41:41+len(a)], a), "not fresh")
+	b := bytes.Clone(a)
+	b[0x128] = 0
+	b[0x1fa] = 7
+	b[0x1fc] = 0x13
+	oldNonce := next
+	verify(post(ticket), b)
+	func() {
+		r := httptest.NewRequest("POST", "http://nas-recovery.local:3333/"+ticket, nil)
+		r.RemoteAddr = "192.168.3.4:8899"
+		r.Header.Set("Origin", "http://nas-recovery.local:3333")
+		r.Header.Set("X-Live", "1")
+		r.Header.Set("X-Once", oldNonce)
+		r.AddCookie(&http.Cookie{Name: "nsr-live", Value: session})
+		w := httptest.NewRecorder()
+		panel(w, r)
+		check(w.Code == 403, "replay")
+	}()
+	expect(post(ticket), "отклонена")
+	expect(post("restore"), "холодный")
+	check(writes() == 1, "repeated")
+	t.Log("cancel + expiry + EOF + fresh A + replay: PASS")
+	restart("two", "3")
+	expect(post("fix"), "Уже исправлено")
+	put("identity", []byte("2"))
+	expect(post("restore"), "СТОП")
+	put("identity", []byte("1"))
+	original := read("usb/original-000004.nsr")
+	put("usb/original-000004.nsr", first)
+	expect(post("restore"), "СТОП")
+	put("usb/original-000004.nsr", original)
+	put("usb/restore.log", []byte("partial\n"))
+	expect(post("fix"), "Неопределённый")
+	os.Remove("usb/restore.log")
+	start("restore")
+	expect(post("cancel"), "Отменено")
+	expect(post("fix"), "Уже исправлено")
+	a[500001] ^= 1
+	b[500001] ^= 1
+	put("chip", b)
+	verify(post(start("restore")), a)
+	restart("three", "1")
+	a[500002] ^= 1
+	b[500002] ^= 1
+	put("chip", a)
+	verify(post(start("fix")), b)
+	check(writes() == 3, "count")
+	t.Log("original binding, cancelled restore, cold A→B→A→B, all 16 MiB: PASS")
+	restart("four", "3")
+	ticket = start("restore")
+	put("cut", []byte("1"))
+	expect(post(ticket), "СТОП")
+	expect(post("restore"), "СТОП")
+	restart("five", "1")
+	expect(post("fix"), "Неопределённый")
+	expect(post("restore"), "Неопределённый")
+	check(writes() == 4 && bytes.Equal(read("chip"), a), "uncertain retry")
+	t.Log("lost completion after physical boundary, restart blocked: PASS")
+
+	// A separate USB drive with no saved A. Start from a manually fixed board.
+	check(os.Rename("usb", "old-usb") == nil && os.Mkdir("usb", 0700) == nil, "new USB")
+	check(os.Remove("cut") == nil, "reset mock")
+	restart("manual-B", "1")
+	put("chip", b)
+	count := writes()
+	expect(post("restore"), "СТОП")
+	restart("manual-B2", "3")
+	check(os.MkdirAll("pci/ahci/ata1/sda", 0700) == nil &&
+		os.Symlink("../pci/ahci/ata1/sda", "block/sda") == nil, "attach mock SATA drive")
+	connected = true
+	bad = bytes.Clone(b)
+	bad[4010] ^= 1
+	put("chip", bad)
+	expect(post("restore"), "Дескриптор SPI отличается")
+	check(writes() == count && task == nil, "wrong PI or unknown B")
+	put("chip", b)
+	reply := post("restore")
+	expect(reply, "CONFIRM-")
+	checkWarning(reply)
+	expect(reply, "SHA256="+digest(b)+" FD="+digest(b[:4096]))
+	expect(reply, "descriptor SHA256="+digest(a[:4096]))
+	saved := read("usb/restore-000001.nsr")
+	check(bytes.Equal(saved[41:41+len(b)], b) && bytes.Equal(validBackup("restore"), saved), "saved B")
+	expect(post("cancel"), "Отменено")
+	check(writes() == count && bytes.Equal(read("chip"), b), "cancel B")
+	resume("B")
+	expect(list(session, 200), `"state":"B"`)
+	b[500003] ^= 1
+	a[500003] ^= 1
+	put("chip", b)
+	ticket = start("restore")
+	check(bytes.Equal(read("usb/restore-000002.nsr")[41:41+len(b)], b), "stale B")
+	check(bytes.Equal(read("usb/restore-000001.nsr"), saved), "first B overwritten")
+	reply = post(ticket)
+	verify(reply, a)
+	resume("A")
+	expect(reply, "PASS 16 MiB SHA256="+digest(a))
+	expect(post("fix"), "холодный")
+	restart("manual-A", "1")
+	resume("")
+	verify(post(start("fix")), b)
+	resume("B")
+	t.Log("verified A/B after cancel and write, empty on cold boot, reload without writes: PASS")
+	check(writes() == count+2, "manual B round trip")
+	t.Log("attached SATA drive: one warning before confirmation, B→A and A→B allowed: PASS")
+	t.Log("fresh USB without A, B checksum, cancel, B→A→B and full readback: PASS")
+	check(os.Rename("usb", "second-usb") == nil && os.Mkdir("usb", 0700) == nil, "fresh history")
+	restart("tamper", "3")
+	ticket = start("restore")
+	saved = read("usb/restore-000001.nsr")
+	saved[500005] ^= 1
+	put("usb/restore-000001.nsr", saved)
+	expect(post(ticket), "СТОП")
+	check(writes() == count+2 && bytes.Equal(read("chip"), b), "changed backup allowed")
+	resume("")
+	t.Log("changed B backup after approval request rejected before write: PASS")
+}

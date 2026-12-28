@@ -1,0 +1,441 @@
+"""Проверка загрузки только на временной копии IMG, без проброса устройств."""
+from check_font import check_monitor, READY, FORBIDDEN
+import base64
+import hashlib
+import struct
+import json
+import secrets
+import http.client
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def check_ssh_password(root, boot, password, view):
+    # Only loopback forwarding to the guest. Obtain the fingerprint from the
+    # trusted serial screen before sending credentials, not via HTTP.
+    known = root / ("known-" + boot)
+    scanned = subprocess.run(["ssh-keyscan", "-T", "15", "-p", "19447", "-t", "ed25519",
+                              "127.0.0.1"], capture_output=True, timeout=30)
+    keys = [line for line in scanned.stdout.splitlines() if not line.startswith(b"#") and line.strip()]
+    require(scanned.returncode == 0 and len(keys) == 1, "SSH autostart")
+    fields = keys[0].split()
+    require(len(fields) == 3 and fields[1] == b"ssh-ed25519", "SSH key type")
+    fp = base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).rstrip(b"=")
+    require(b"SSH root@10.0.2.15:22 SHA256:" + fp in view, "SSH server fingerprint")
+    known.write_bytes(keys[0] + b"\n")
+    ask = root / ("ask-" + boot)
+    ask.write_text('#!/bin/sh\nprintf "%s\\n" "$LIVE_TEST_PASSWORD"\n')
+    ask.chmod(0o700)
+
+    def connect(secret, diagnostic=False, probe=None):
+        env = {"PATH": os.environ["PATH"], "LC_ALL": "C"}
+        args = ["ssh", "-F", "/dev/null", "-p", "19447", "-oConnectTimeout=15",
+                "-oIdentityAgent=none", "-oIdentitiesOnly=yes", "-oStrictHostKeyChecking=yes",
+                "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + str(known)]
+        args += ["-T" if diagnostic or probe else "-tt", "-oNumberOfPasswordPrompts=1",
+                 "-oPreferredAuthentications=password", "-oPubkeyAuthentication=no"]
+        env.update(DISPLAY=":0", SSH_ASKPASS=str(ask), SSH_ASKPASS_REQUIRE="force",
+                   LIVE_TEST_PASSWORD=secret, TERM="xterm")
+        args += ["root@127.0.0.1", "echo LIVE-UID=$(id -u); uname -s; echo LIVE-SHELL=$SHELL"]
+        if probe:
+            args[-1] = ("set -e; /bin/live check; cat >/tmp/fat-probe; chmod 700 /tmp/fat-probe; "
+                        "/tmp/fat-probe; rm /tmp/fat-probe")
+            return subprocess.run(args, input=probe, capture_output=True, timeout=180,
+                                  start_new_session=True, env=env)
+        # A forced PTY treats immediate EOF on /dev/null as a hangup.
+        # Keep the input open as an interactive terminal does until the shell exits.
+        if diagnostic:
+            args[-1] = "id; ls -l /dev/ptmx /dev/pts; tail -n 10 /run/ssh-last.log"
+        else:
+            args[-1] = "test -t 0 || exit 3; " + args[-1]
+        r, w = os.pipe()
+        try:
+            return subprocess.run(args, stdin=r, capture_output=True,
+                                  timeout=60, start_new_session=True, env=env)
+        finally:
+            os.close(w)
+            os.close(r)
+
+    def shell_ok(result):
+        lines = result.stdout.splitlines()
+        checks = [result.returncode == 0, b"LIVE-UID=0" in lines, b"Linux" in lines,
+                  b"LIVE-SHELL=/bin/sh" in lines]
+        if not all(checks):
+            print("SSH shell checks (exit, uid, kernel, shell)", checks, "status", result.returncode)
+        return all(checks)
+
+    denied = connect(secret=secrets.token_hex(16))
+    require(denied.returncode == 255 and b"Permission denied" in denied.stderr, "SSH wrong password")
+    result = connect(secret=password)
+    if not shell_ok(result):
+        print("SSH PTY", result.returncode, result.stdout[-300:], result.stderr[-300:])
+        diag = connect(secret=password, diagnostic=True)
+        print("SSH non-PTY diagnostics", diag.returncode, diag.stdout[-900:], diag.stderr[-300:])
+        raise RuntimeError("SSH root password and terminal before web login")
+    if boot == "UEFI" and os.getenv("NSR_FAT_PROBE"):
+        probe = Path(os.environ["NSR_FAT_PROBE"]).read_bytes()
+        test = connect(password, probe=probe)
+        if test.returncode != 0 or b"NSR-FAT-OK" not in test.stdout:
+            raise RuntimeError(("FAT32 test", test.returncode, test.stdout[-250:], test.stderr[-400:]))
+        print("FAT32 NSR OK · verified 16 MiB, case-insensitive collision refused")
+    print(boot, "SSH password OK · pinned host, wrong password refused, root shell and PTY")
+
+
+def check_actions(browser, html):
+    # Separate page with every request intercepted. No write can reach the VM.
+    page = browser.new_page(viewport={"width": 1050, "height": 900})
+    stub = "Копия проверена / verified Corrected PI=n/a SHA256=" + "a"*64
+    warning = "Внимание! Обнаружены SATA-диски. После перезапуска доступность второго порта может измениться."
+    commands = []
+    pending = []
+    state = status_state = ""
+
+    def check_state(code):
+        page.wait_for_selector("#backup:enabled")
+        for value, button in (("A", "#restore"), ("B", "#fix")):
+            require(page.is_visible("#option-" + value.lower() + " .badge") == (value == code),
+                    "current BIOS badge " + value)
+            require(page.is_disabled(button) == (value == code), "BIOS action " + button)
+            require(page.locator(button).evaluate("b => getComputedStyle(b).cursor") ==
+                    ("default" if value == code else "pointer"), "idle cursor " + button)
+
+    def respond(route):
+        op = route.request.url.rsplit("/", 1)[-1]
+        if op == "":
+            return route.fulfill(content_type="text/html; charset=utf-8", body=html)
+        if op == "copies":
+            return route.fulfill(json=[dict(role="backup", state="B", file="backup.nsr")])
+        if route.request.method == "POST":
+            commands.append(op)
+        if op == "resume":
+            return route.fulfill(headers={"X-BIOS-State": state}, json={"sshPassword": "recovery"})
+        if op == "progress" and route.request.method == "GET" and route.request.headers.get("x-live") == "1":
+            return route.fulfill(body="read1")
+        if op in ("backup", "cancel"):
+            pending.append(route)
+            return
+        ru = {
+            "status": "N100 SATA Recovery • 192.0.2.1\nUSB Live · FAT32 · раздел копий доступен\nIntel N100 · AHCI PI=0x03",
+            "restore": stub + "\n" + warning + "\nCONFIRM-" + "f"*48,
+        }.get(op, "OK")
+        route.fulfill(headers={"X-BIOS-State": status_state if op == "status" else state},
+                      json={"ru": ru, "en": "OK"})
+
+    page.route("**/*", respond)
+    page.goto("http://panel.invalid/")
+    require(page.input_value("#lang") == "en", "default English panel")
+    page.select_option("#lang", "ru")
+    page.wait_for_selector("#ssh-login")
+    require(page.inner_text("#ssh-password") == "recovery", "SSH password on resume")
+    check_state("")  # A visible SATA mask and an old backup do not identify the current BIOS.
+    page.click("#backup")
+    page.wait_for_selector("#progress")
+    page.locator("#stage").filter(has_text="Чтение BIOS").wait_for()
+    require(len(pending) == 1, "one pending backup")
+    state = "B"
+    pending.pop().fulfill(headers={"X-BIOS-State": state}, json={"ru": stub, "en": "OK"})
+    page.wait_for_selector("#option-b .badge")
+    page.wait_for_selector("#progress", state="hidden")
+    check_state("B")
+    require("backup.nsr" in page.inner_text("#files"), "named USB backup")
+    page.click("#restore")
+    page.wait_for_selector("#attached")
+    require(page.is_hidden("#progress"), "progress during confirmation")
+    require(page.is_enabled("#confirm") and page.is_visible("#rollback-warning"), "non-blocking warning")
+    require(page.inner_text("body").count("Обнаружены SATA-диски") == 1, "one warning")
+    page.select_option("#lang", "en")
+    require("SATA drives detected" in page.inner_text("#attached"), "warning language")
+    page.click('[data-op="cancel"]')
+    page.wait_for_selector("#progress")
+    require(page.inner_text("#stage") == "Cancelling operation…", "cancel progress EN")
+    require(page.locator("#refresh").evaluate("b => getComputedStyle(b).cursor") == "wait", "busy cursor")
+    page.select_option("#lang", "ru")
+    page.wait_for_function("() => document.getElementById('elapsed').textContent !== '0:00'")
+    require(page.inner_text("#stage") == "Отмена операции…", "cancel progress RU")
+    require(len(pending) == 1, "one pending cancellation")
+    pending.pop().fulfill(headers={"X-BIOS-State": state},
+                          json={"ru": "Отменено до записи.", "en": "Cancelled before writing."})
+    page.wait_for_selector("#progress", state="hidden")
+    check_state("B")
+    require("Отменено до записи" in page.inner_text("#out"), "cancellation completed")
+    require(commands == ["resume", "backup", "restore", "cancel"], "unexpected request")
+    # Reload restores only the verified state returned by the service for this boot.
+    for state in ("B", "A", ""):
+        page.reload()
+        check_state(state)
+    for status_state in ("A", "B", ""):
+        page.click("#refresh")
+        check_state(status_state)
+    require(commands[4:] == ["resume"] * 3, "reload or refresh repeated a command")
+    page.close()
+    print("Mock panel OK: progress, backup list, disk warning, RU/EN, cancellation, cursor, reload A/B and unknown")
+
+
+def scenario(root, boot, descriptor, old):
+    password = "recovery"
+    log = root / ("serial-" + boot)
+    args = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg", "-cpu", "max",
+            "-smp", "2", "-m", "1800", "-display", "none", "-monitor", "none",
+            "-qmp", "unix:" + str(root / (boot + ".qmp")) + ",server=on,wait=off",
+            "-no-reboot", "-serial", "stdio", "-device", "qemu-xhci",
+            "-drive", "if=none,id=live,format=raw,file=" + str(root / "usb.img"),
+            "-device", "usb-storage,drive=live,bootindex=1",
+            "-netdev", "user,id=n,restrict=on,hostfwd=tcp:127.0.0.1:19445-:3333,hostfwd=tcp:127.0.0.1:19446-:80,hostfwd=tcp:127.0.0.1:19447-:22",
+            "-device", "virtio-net-pci,netdev=n,romfile="]
+    if os.getenv("QEMU_DATA"):
+        args += ["-L", os.environ["QEMU_DATA"]]
+    if boot == "UEFI":
+        ovmf = Path(os.getenv("OVMF", "/usr/share/OVMF"))
+        var = shutil.copyfile(ovmf / "OVMF_VARS_4M.fd", root / "vars")
+        args += ["-drive", "if=pflash,format=raw,readonly=on,file=" + str(ovmf / "OVMF_CODE_4M.fd"),
+                 "-drive", "if=pflash,format=raw,file=" + str(var)]
+    with log.open("wb") as serial:
+        vm = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=serial)
+    try:
+        for _ in range(120):
+            require(vm.poll() is None, "QEMU stopped")
+            output = log.read_bytes() if log.exists() else b""
+            if b"Panel http://" in output and b"lease of" in output:
+                break
+            time.sleep(1)
+        require(b"Panel http://" in output and b"lease of" in output, "DHCP / HTTP")
+
+        for _ in range(100):
+            view = log.read_bytes()
+            screen = view[view.rfind(b"N100 SATA Recovery"):]
+            if b"SSH root@10.0.2.15:22 SHA256:" in screen and b"USB drive at startup" in screen:
+                break
+            time.sleep(0.2)
+        require(not any(word.encode() in view for word in FORBIDDEN), "unexpected local menu")
+        require(screen.isascii() and all(word.encode() in screen for word in READY), "English screen with both URLs")
+        check_ssh_password(root, boot, password, view)
+        offset = log.stat().st_size
+        vm.stdin.write(b"1\n2\n3\n4\n5\n6\n7\n0\n\n")
+        vm.stdin.flush()
+        time.sleep(2.5)
+        extra = log.read_bytes()[offset:]
+        require(vm.poll() is None and not any(word.encode() in extra for word in
+                FORBIDDEN + ("Working.", "to return", "CONFIRM-", "4096 bytes")), "console accepted input")
+        check_monitor(root, boot)
+        print(boot, "Read-only screen OK: both URLs, SSH, no local menu, digits ignored")
+        for host in ("10.0.2.15", "nas-recovery.local"):
+            legacy = http.client.HTTPConnection("127.0.0.1", 19446, timeout=10)
+            legacy.request("GET", "/", headers={"Host": host})
+            redirected = legacy.getresponse()
+            require(redirected.status == 302 and redirected.getheader("Location") == "http://" + host + ":3333/", "port 80")
+            redirected.read()
+            legacy.close()
+
+        cookie = nonce = ""
+
+        def request(op, data=b"", expected=200, origin="http://nas-recovery.local:3333", replay=None, host="nas-recovery.local:3333"):
+            nonlocal cookie, nonce
+            client = http.client.HTTPConnection("127.0.0.1", 19445, timeout=600)
+            headers = {"Host": host, "X-Live": "1", "Cookie": cookie,
+                       "X-Once": nonce if replay is None else replay, "Origin": origin}
+            client.request("GET" if op in ("", "status", "progress") else "POST", "/" + op, data, headers)
+            response = client.getresponse()
+            body = response.read()
+            require(response.status == expected, op + " HTTP " + str(response.status))
+            nonce = response.getheader("X-Once", nonce)
+            cookie = response.getheader("Set-Cookie", cookie).split(";")[0]
+            client.close()
+            return body
+
+        require(b"0.6.0-beta.1" in request("status"), "Live")
+        require(b"0.6.0-beta.1" in request("status", host="10.0.2.15:3333"), "IPv4")
+        require(b'id="signin"' in request("", host="10.0.2.15:3333"), "IPv4 login form")
+        request("status", expected=403, host="10.0.2.15:4333")
+        request("progress", expected=204)
+        request("fix", expected=403)
+        request("resume", expected=403)
+        request("access", expected=403)
+        request("setup", expected=403)
+        login = json.dumps(dict(user="root", password=password)).encode()
+        request("login", login, 403, "http://invalid.example")
+        request("login", login, 403, "http://nas-recovery.local:3333", host="10.0.2.15:3333")
+        request("login", login, origin="http://10.0.2.15:3333", host="10.0.2.15:3333")
+        request("logout", origin="http://10.0.2.15:3333", host="10.0.2.15:3333")
+        print(boot, "Вход по IPv4 на порту 3333, выход и отказ при подмене адреса OK")
+        if old:
+            cookie = old
+            request("resume", expected=403)
+        if boot == "UEFI":
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as api:
+                browser = api.chromium.launch(executable_path=shutil.which("google-chrome") or shutil.which("chromium"), args=[
+                    "--no-proxy-server","--host-resolver-rules=MAP nas-recovery.local 127.0.0.1:19445, MAP * ~NOTFOUND","--disable-background-networking"])
+                page = browser.new_page(viewport={"width":390,"height":844})
+                page.goto("http://nas-recovery.local:3333/")
+                page.locator("#info").filter(has_text="N100 SATA").wait_for(state="attached")
+                page.wait_for_selector("#password")
+                require(page.input_value("#user") == "root", "prefilled user")
+                require(page.evaluate("document.activeElement.id") == "password", "password focus")
+                require(page.input_value("#lang") == "en" and page.inner_text("#login") == "Sign in", "English by default")
+                require("recovery" not in page.inner_text("header"), "password shown before login")
+                page.select_option("#lang", "ru")
+                page.reload()
+                page.wait_for_selector("#password")
+                require(page.input_value("#lang") == "ru" and page.inner_text("#login") == "Войти", "saved Russian")
+                print("Default English, Russian selection retained after reload OK")
+                page.fill("#password","incorrect")
+                page.click("#login")
+                page.locator("#out").filter(has_text="отклонён").wait_for()
+                require(page.locator("#tools").is_hidden(), "invalid login")
+                time.sleep(2)
+                page.fill("#password",password)
+                page.press("#password", "Enter")
+                page.wait_for_selector("#fix",timeout=90000)
+                page.wait_for_selector("#ssh-login")
+                require(page.locator("#ssh, #pub").count() == 0, "SSH key controls removed")
+                require(all(part in page.inner_text("header") for part in ("SSH", "22", "root", "recovery")), "Russian SSH hint")
+                require(page.inner_text("#off").strip() == "Выключить устройство", "Russian shutdown button")
+                require(page.locator("footer details [data-op='test']").count() == 1, "test tools in footer")
+                require(page.is_visible("#copies") and page.locator("#copies select").count() == 0, "backup list")
+                require(all(page.is_visible("#" + op) for op in ("fix", "backup", "restore")), "visible actions")
+                require(page.inner_text("#fix").strip() == "Исправить SATA" and
+                        page.inner_text("#backup").strip() == "Сохранить текущий BIOS" and
+                        page.inner_text("#restore").strip() == "Откатить SATA", "Russian actions")
+                require("второй порт sata" in page.text_content("#rollback-note").lower(), "Russian rollback notice")
+                page.select_option("#lang", "en")
+                require(all(part in page.inner_text("header") for part in ("SSH", "22", "root", "recovery")), "English SSH hint")
+                require(page.inner_text("#off").strip() == "Shut down device", "English shutdown button")
+                require(page.inner_text("#fix").strip() == "Repair SATA" and
+                        page.inner_text("#backup").strip() == "Save current BIOS" and
+                        page.inner_text("#restore").strip() == "Roll back SATA", "English actions")
+                require("second sata port" in page.text_content("#rollback-note").lower(), "English rollback notice")
+                page.reload()
+                page.wait_for_selector("#fix")
+                if not page.locator("#diagnostics").evaluate("el => el.open"):
+                    page.click("#diagnostics > summary")
+                page.locator("#info").filter(has_text="N100 SATA").wait_for()
+                require(page.input_value("#lang") == "en" and page.inner_text("#fix").strip() == "Repair SATA", "saved language")
+                require(not any("А" <= c <= "я" for selector in ("#info", "#tools", "#out", "#footer") for c in page.text_content(selector)), "English panel")
+                for op in ("backup", "restore", "fix"):
+                    with page.expect_response(lambda r: r.url.endswith("/" + op) and r.request.method == "POST"):
+                        page.click("#" + op)
+                    page.locator("#out").filter(has_text="STOP").wait_for()
+                    require(page.locator("#decision").is_hidden(), "unexpected confirmation on unsupported CPU")
+                page.select_option("#lang", "ru")
+                require("Исправить SATA" in page.inner_text("#fix") and "СТОП" in page.inner_text("#out"), "Russian result")
+                page.click("#logout")
+                page.wait_for_selector("#login")
+                require("recovery" not in page.inner_text("header"), "password shown after logout")
+                page.reload()
+                page.wait_for_selector("#login")
+                require(page.locator("#tools").is_hidden(),"logout")
+                check_actions(browser, request("").decode())
+                browser.close()
+                print("Chromium 390px · RU/EN persisted, anonymous diagnostics, wrong password rejected, prefilled root, login on Enter, reload, BIOS save / SATA rollback / repair refusals, logout and reload OK")
+        request("login", json.dumps(dict(user="guest", password=password)).encode(), 403)
+        request("login", login, 429)
+        time.sleep(2)
+        request("login", json.dumps(dict(user="root", password=secrets.token_hex(16))).encode(), 403)
+        time.sleep(3)
+        request("login", login)
+        require(cookie.startswith("nsr-live=") and nonce, "session")
+        previous = cookie
+        request("resume", replay="")
+        request("logout", expected=403, origin="http://invalid.example")
+        request("logout")
+        cookie = previous
+        request("resume", expected=403)
+        request("login", login)
+        require(cookie != previous, "session rotation")
+        request("resume", replay="")
+        require(request("ssh").decode().strip() == "Команда отклонена", "SSH key endpoint disabled")
+        print(boot, "SSH key upload refused")
+        info = request("bios").decode()
+        require("RTC NVMEM" in info and "запрещены" in info,"RTC")
+        print(info.strip())
+        used = nonce
+        require(b"256/256" in request("model"), "CMOS")
+        request("test", expected=403, replay=used)
+        for op in ("fix", "backup", "restore"):
+            require(b"STOP" in request(op), op)
+        require(b"4096" in request("cycle", bytes(4096)), "invalid A")
+        request("progress", expected=204)
+        if not old:
+            require(b"SHA-256 OK" in request("test"), "USB")
+            if descriptor:
+                for op in ("cycle", "cycle-a"):
+                    result = request(op, descriptor)
+                    require(result.count(b"PASS 16 MiB") == result.count(b"tail unchanged") == 2, op)
+        else:
+            require("контрольный файл проверен".encode() in request("status"), "persistence")
+        saved = None
+        if descriptor:
+            file = request("download-simulation")
+            require(len(file) == 16777321 and file[8] == 7 and
+                    hashlib.sha256(file[:-64]).hexdigest().encode() == file[-64:], "NSR")
+            saved = hashlib.sha256(file).digest()
+        request("poweroff")
+        require(vm.wait(timeout=30) == 0, "shutdown")
+        print(boot, "OK · DHCP, HTTP 3333, headless root login, resume, logout, stale cookie refusal, CSRF, replay, CMOS model, profile refusals, USB, shutdown")
+        return saved, cookie
+    finally:
+        if vm.poll() is None:
+            vm.kill()
+            vm.wait()
+
+
+def read_fat_backup(img):
+    # Read the second partition independently after a clean guest shutdown.
+    drive = str(img) + "@@" + str(257 << 20)
+    data = subprocess.check_output(["mtype", "-i", drive, "::/check-000001.nsr"])
+    require(len(data) == 16777321 and data[:9] == b"NSR10001" + bytes([7]), "FAT32 NSR header")
+    require(hashlib.sha256(data[:-64]).hexdigest().encode() == data[-64:], "FAT32 NSR digest")
+    return hashlib.sha256(data).digest()
+
+
+if __name__ == "__main__":
+    img = Path(sys.argv[1])
+    require(img.is_file() and img.suffix == ".img", "IMG")
+    expected = Path(str(img) + ".sha256").read_text().split()[0]
+    with img.open("rb") as f:
+        check = hashlib.sha256()
+        while chunk := f.read(1 << 20):
+            check.update(chunk)
+        require(check.hexdigest() == expected, "SHA-256")
+        require(f.tell() == 769 << 20, "IMG size")
+        f.seek(0)
+        head = f.read(4608)
+        require(head[510:512] == bytes((85, 170)) and head[4096:4099] == b"NSR", "MBR")
+        require(head[446] == 128 and head[478:510] == bytes(32), "two partitions")
+        require(struct.unpack_from("<B3xII", head, 450) == (12, 2048, 524288), "boot")
+        require(struct.unpack_from("<B3xII", head, 466) == (12, 526336, 1048576), "store")
+        for start, label in ((1, b"N100-SATA"), (257, b"NSR-STORE")):
+            f.seek((start << 20) + 71)
+            require(f.read(11).rstrip() == label and f.read(8) == b"FAT32   ", "FAT32 " + label.decode())
+    print("SHA-256", expected, img.name)
+    print("IMG OK · FAT32 256 MiB + FAT32 512 MiB")
+    fixture = Path(sys.argv[2]).read_bytes() if len(sys.argv) > 2 else None
+    if fixture is not None:
+        require(hashlib.sha256(fixture).hexdigest() ==
+                "1c893a3108aae0d358ff3cd54335dd2fad3e1938d8102ab83ffa8663753ce6b4", "A")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copyfile(img, root / "usb.img")
+        before, old = scenario(root, "UEFI", fixture, None)
+        if os.getenv("NSR_FAT_PROBE"):
+            checksum = read_fat_backup(root / "usb.img")
+        after, _ = scenario(root, "BIOS", fixture, old)
+        if os.getenv("NSR_FAT_PROBE"):
+            require(checksum == read_fat_backup(root / "usb.img"), "FAT32 backup changed")
+            print("FAT32 NSR persistence OK · same SHA-256 after BIOS boot and shutdown")
+        require(before == after, "backup changed")
+        print("USB persistence OK")
+        if fixture:
+            print("SPI model B-A-B and A-B-A · 4 x 16 MiB verified · unchanged tail · downloaded NSR SHA-256",after.hex())
+        else:
+            print("No external descriptor. SPI model omitted.")

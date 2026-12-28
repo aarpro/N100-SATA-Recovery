@@ -1,0 +1,47 @@
+#!/bin/sh
+export PATH=/bin:/sbin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /var/run /run
+mount -t devpts devpts /dev/pts
+exec </dev/console >/dev/console 2>&1
+umask 077
+hostname nas-recovery
+echo 'root:x:0:0:Recovery:/root:/bin/sh' >/etc/passwd
+chmod 600 /etc/shadow
+printf 'root:x:0:\ntty:x:5:\nutmp:x:43:\n' >/etc/group
+mkdir -p /var/log
+touch /var/run/utmp /var/log/wtmp /var/log/lastlog
+echo /bin/sh >/etc/shells
+chmod 700 /root /root/.ssh /tmp
+for m in xhci-pci ehci-pci usb-storage uas sd_mod hid-generic usbhid vfat nls_cp437 nls_iso8859-1 af_packet virtio_pci virtio_net igc igb e1000e; do /sbin/modprobe "$m"; done
+/bin/n100-live capture-pi >> /run/pi-init.log 2>&1
+/sbin/modprobe ahci
+/bin/n100-live confirm-pi >> /run/pi-init.log 2>&1
+echo 1 >/proc/sys/net/ipv6/conf/all/disable_ipv6
+echo 1 >/proc/sys/net/ipv6/conf/default/disable_ipv6
+ip link set lo up
+echo "N100 SATA Recovery 0.6.0-beta.1"
+# Сначала вывести текст на сам монитор, чтобы fbcon успел принять консоль.
+printf '\033%%G\033[2J\033[H\n  N100 SATA Recovery 0.6.0-beta.1\n' >/dev/tty1
+font() {
+  setfont -C /dev/tty1 /font.psf || echo 'tty1: setfont failed' >&2
+  printf '\033%%G' >/dev/tty1
+}
+font
+printf '\n  Starting network and checking USB drive...\n' >/dev/tty1
+sleep 4
+for nic in /sys/class/net/eth*; do
+ test -d "$nic" || continue
+ n=${nic##*/}
+ ip link set "$n" up
+ udhcpc -b -i "$n" -s /dhcp -x hostname:nas-recovery -t 3 -T 2 &
+done
+# Оба экрана только для чтения. Не отображать нажатия и не останавливать вывод по Ctrl+S.
+stty -echo -ixon -isig </dev/tty1
+stty -echo -ixon -isig </dev/ttyS0
+/bin/live serve &
+while true; do font; /bin/live screen </dev/null >/dev/tty1 2>&1; sleep 1; done &
+while true; do /bin/live screen </dev/null >/dev/ttyS0 2>&1; sleep 1; done

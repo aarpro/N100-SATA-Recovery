@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>N100 SATA Recovery · 0.6.0-beta.1</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172e3e;--muted:#526778;--line:#d8e1e6;--teal:#086c60;--sky:#f4f7f9}
+body{margin:0;color:var(--ink);background:var(--sky);font:15px/1.48 "Segoe UI",Arial,sans-serif}
+[hidden]{display:none!important}
+.wrap{width:min(920px,94%);margin:auto}
+html:not([data-ready]) body{visibility:hidden}
+header{background:#132f40;color:white;padding:22px 0 18px}
+.row,.actions,.brand,button{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.row{justify-content:space-between}
+.brand{gap:10px}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.brand svg{height:31px;width:31px;color:#67dfc7}
+h1,h2,h3,p{margin:0}
+h1{font-size:24px;letter-spacing:-.6px}
+h2{font-size:19px;letter-spacing:-.3px}
+h3{font-size:16px}
+small,.sub{font-size:13px;color:var(--muted)}
+.ver{border-radius:5px;font-weight:600;background:#29495a;padding:3px 8px;color:#b5eee4;font-size:13px}
+header p{font-size:13px;line-height:1.55;color:#cee0e7;margin-top:12px;max-width:780px}
+button,input,select{font:inherit;color:inherit;border:1px solid #bdcdd5;border-radius:8px;padding:9px 15px;max-width:100%;background:white}
+button,select,summary{cursor:pointer}
+button{justify-content:center;gap:8px;font-size:14px;font-weight:600;line-height:1.5}
+button:disabled{opacity:.55;cursor:default}
+html[data-busy="1"] button:disabled{cursor:wait}
+button:enabled:hover{background:#eef6f6}
+header select,header button{background:#203f50;color:white;border:1px solid #4d6877;padding:7px 12px;font-size:14px}
+header button:enabled:hover{background:#345867}
+.primary{background:var(--teal);color:white;border-color:var(--teal)}
+.primary:enabled:hover{background:#07564d}
+#off,#confirm{color:#9e3724;border-color:#debeb4}
+#confirm{background:#a53a21;color:white}
+main{padding:18px 0 24px}
+.box{background:white;border:1px solid var(--line);border-radius:13px;margin:0 0 14px;padding:19px 22px;box-shadow:0 2px 3px #153d5104}
+.status{padding:15px 20px}
+.status .row{gap:10px}
+.signal,.fileline{display:flex;align-items:center;gap:11px}
+.signal svg{width:33px;height:33px;padding:6px;border-radius:50%;background:#edf1f4}
+.good .signal svg,.badge{background:#dcf4ec;color:#066352}
+.good h3{color:#096450}
+#refresh,.download{font-size:13px;padding:7px 12px}
+#ip{font-variant-numeric:tabular-nums}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:14px 0 12px}
+.choice{padding:15px 17px;border-radius:10px;border:1px solid var(--line);background:#f9fbfc;display:flex;flex-direction:column;align-items:flex-start}
+.choice p{margin:7px 0 14px;color:#435968;flex:1}
+.choice .row{width:100%;gap:5px}
+.choice.active{border-color:#81c8b7;background:#f0faf7}
+.badge{font-size:12px;font-weight:600;padding:3px 8px;border-radius:5px}
+.copy{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
+.fileline svg{color:var(--teal);height:23px;width:23px}
+#empty{margin-top:10px}
+summary{font-weight:600;list-style:none;padding:14px 0}
+summary::-webkit-details-marker{display:none}
+summary:before{content:'';display:inline-block;width:7px;height:7px;transform:rotate(-45deg);border-right:2px solid #60808e;border-bottom:2px solid #60808e;margin:0 14px 2px 3px}
+details[open]>summary:before{transform:rotate(45deg)}
+details[open]{padding-bottom:14px}
+details+details{border-top:1px solid var(--line)}
+details button{display:inline-flex;margin:8px 6px 0 0}
+#misc{padding-block:0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 monospace;margin:10px 0 0}
+#out{margin:0}
+#result h2{margin-bottom:9px}
+#progress{color:var(--teal);margin-bottom:10px}
+#progress:not([hidden])~#out{color:var(--muted);font:14px/1.5 "Segoe UI",Arial,sans-serif}
+#elapsed{font-variant-numeric:tabular-nums}
+.track{overflow:hidden;background:#d7eee9;border-radius:6px;margin-top:10px}
+.track:before{content:'';display:block;height:7px;width:36%;border-radius:6px;background:var(--teal);animation:working 1.35s ease-in-out infinite alternate}
+@keyframes working{to{transform:translateX(178%)}}
+@media(prefers-reduced-motion:reduce){.track:before{animation:none;width:100%;background:repeating-linear-gradient(120deg,#086c60 0 8px,#80c4b8 8px 16px)}}
+#result.summary{background:#eef9f4;border-color:#b7dfd1;color:#075d51}
+#result.summary #out{font:600 15px/1.5 "Segoe UI",Arial,sans-serif}
+#result.summary h2{display:none}
+#result.summary summary{font-size:13px;font-weight:400;padding:8px 0 0}
+#decision p{margin:12px 0}
+#decision .alert{background:#fff3dc;border-radius:8px;padding:12px 14px;color:#844514}
+footer{padding-top:2px;color:var(--muted);font-size:14px}
+footer details{flex:1}
+footer .row{align-items:flex-start}
+#filename{overflow-wrap:anywhere}
+#unlock p{margin:8px 0 14px}
+#signin input{width:180px;margin-left:4px}
+#unlock{margin-top:0}
+@media(max-width:700px){
+ .wrap{width:92%}.box{padding:15px}h1{font-size:19px}header{padding:15px 0}.brand{gap:7px}.brand svg{width:23px;height:23px}
+ header .actions{width:100%;justify-content:space-between}header p{font-size:12px}
+ .pair{grid-template-columns:1fr;gap:10px}.choice{padding:13px}.choice p{margin:6px 0 10px}
+ .status .actions{width:100%;justify-content:space-between;padding-top:6px}
+ #signin label,#signin input{display:block;width:100%;margin:0}
+ .copy .download{margin-left:34px}.signal{align-items:flex-start}
+ footer .row{flex-direction:column}footer details{width:100%}
+}
+</style>
+<header><div class="wrap">
+<div class="row"><div class="brand">
+<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 1v3m4-3v3m4-3v3M8 20v3m4-3v3m4-3v3M1 8h3m-3 4h3m-3 4h3M20 8h3m-3 4h3m-3 4h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+<h1>N100 SATA Recovery</h1><span class="ver">0.6.0-beta.1</span></div>
+<div class="actions"><select id="lang" aria-label="Язык / Language"><option value="en" lang="en" selected>English</option><option value="ru" lang="ru">Русский</option></select>
+<button hidden id="logout" data-en="Sign out">Выйти</button></div></div>
+<p><span data-en="SSH starts automatically on port 22.">SSH запускается автоматически на порту 22.</span>
+<span id="ssh-login" hidden><span data-en="Username">Логин</span> <b>root</b>, <span data-en="password">пароль</span> <b id="ssh-password"></b>.</span><br>
+<span data-en="Use an isolated network. The server key changes at each boot.">Используйте изолированную сеть. Ключ сервера меняется при каждой загрузке.</span></p>
+</div></header>
+<main class="wrap">
+<section class="box" hidden id="unlock">
+<h2 data-en="Sign in to the Live panel">Вход в панель Live</h2>
+<p class="sub" data-en="The connection is unencrypted.">Соединение без шифрования.</p>
+<form id="signin" class="actions">
+<label><span data-en="Username">Имя</span> <input id="user" name="username" value="root" autocomplete="username" required></label>
+<label><span data-en="Password">Пароль</span> <input id="password" name="password" type="password" required autocomplete="current-password"></label>
+<button class="primary" id="login" data-en="Sign in">Войти</button></form></section>
+<section class="box status" id="status"><div class="row">
+<div class="signal"><svg viewBox="0 0 24 24"><path id="signal-icon" d="M4 12h16"/></svg>
+<div><h3 id="ports"></h3><div class="sub" id="ip"></div></div></div>
+<div class="actions"><span id="usb" class="sub"></span><button id="refresh"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg><span data-en="Refresh">Обновить</span></button></div>
+</div></section>
+<div id="tools" hidden>
+<section class="box"><h2 data-en="Second SATA port">Второй порт SATA</h2>
+<div class="pair">
+<div class="choice" id="option-a">
+<div class="row"><h3 data-en="A · Original settings">A · Исходные настройки</h3><span hidden class="badge" data-en="Current">Сейчас</span></div>
+<p id="rollback-note" data-en="Undo the fix and return to A. After restart the second SATA port may become unavailable.">Отменить исправление и вернуть A. После перезапуска второй порт SATA может стать недоступен.</p>
+<button id="restore" data-op="restore"><svg viewBox="0 0 24 24"><path d="m8 4-5 5 5 5M3 9h11a6 6 0 0 1 0 12h-4"/></svg><span data-en="Roll back SATA">Откатить SATA</span></button>
+</div>
+<div class="choice" id="option-b">
+<div class="row"><h3 data-en="B · Corrected settings">B · Исправленные настройки</h3><span hidden class="badge" data-en="Current">Сейчас</span></div>
+<p data-en="Apply the fix to enable the second SATA port. Check both ports after restart.">Применить исправление для второго порта SATA. После перезапуска проверьте оба порта.</p>
+<button id="fix" class="primary" data-op="fix"><svg viewBox="0 0 24 24"><path d="M14 6a5 5 0 0 0-6 6L2 18l4 4 6-6a5 5 0 0 0 6-6l-4 4-4-4z" transform="translate(2 -2)"/></svg><span data-en="Repair SATA">Исправить SATA</span></button>
+</div></div>
+<p class="sub" data-en="Before writing, the tool checks two reads and saves the full BIOS to USB. Rollback works without an earlier copy.">Перед записью программа сверит два чтения и сохранит весь BIOS на флешке. Для отката старая копия не нужна.</p>
+</section>
+<section class="box" id="copies"><div class="row"><h2 data-en="BIOS backups on USB">Копии BIOS на флешке</h2>
+<button id="backup" data-op="backup"><svg viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3zM8 3v6h8V3M7 21v-8h10v8"/></svg><span data-en="Save current BIOS">Сохранить текущий BIOS</span></button></div>
+<div id="files"></div><p class="sub" id="empty"></p>
+</section>
+</div>
+<section class="box" id="result" hidden><h2 id="result-title" data-en="Result">Результат</h2>
+<div id="progress" hidden>
+<div class="row"><strong id="stage" role="status"></strong><span id="elapsed"></span></div>
+<div class="track" role="progressbar" aria-labelledby="stage"></div>
+</div>
+<pre id="out" aria-live="polite"></pre>
+<details id="result-details" hidden><summary data-en="Checksums and details">Контрольные суммы и подробности</summary><pre id="more"></pre></details>
+<div hidden id="decision">
+<p class="alert" id="attached" hidden data-en="SATA drives detected. Port availability may change after restart.">Обнаружены SATA-диски. После перезапуска доступность портов может измениться.</p>
+<p id="repair-warning" data-en="Apply the SATA fix (A → B) for a confirmed fault?">Применить исправление SATA (A → B) для подтверждённой неисправности?</p>
+<p id="rollback-warning" data-en="Restore the original SATA settings (B → A)? The second SATA port may become unavailable.">Вернуть исходные настройки SATA (B → A)? Второй порт SATA может стать недоступен.</p>
+<p data-en="Confirm a cold start and stable power. A failed write may require an external programmer.">Подтвердите холодный запуск и стабильное питание. При сбое записи может понадобиться внешний программатор.</p>
+<div class="actions"><button id="confirm"><span id="confirm-fix" data-en="Confirm repair · 4096 bytes">Подтверждаю исправление · 4096 байт</span><span id="confirm-restore" data-en="Confirm rollback · 4096 bytes">Подтверждаю откат · 4096 байт</span></button>
+<button data-op="cancel" data-en="Cancel">Отмена</button></div></div></section>
+<section class="box" id="misc">
+<details id="diagnostics"><summary data-en="Technical diagnostics">Техническая диагностика</summary><pre id="info"></pre></details>
+<details id="bios-panel" hidden><summary data-en="Advanced BIOS menu">Расширенное меню BIOS</summary>
+<p data-en="Access check only. This kernel cannot write to CMOS.">Доступна только проверка. Это ядро не поддерживает запись CMOS в утилите.</p>
+<button data-op="bios" data-en="Check BIOS menu access">Проверить доступ к меню BIOS</button></details>
+</section>
+<footer hidden id="footer"><div class="row">
+<details><summary data-en="Tests without hardware">Испытания без оборудования</summary>
+<button data-op="test" data-en="Test saving to USB">Проверить сохранение на USB</button>
+<button data-op="model" data-en="Simulate CMOS">Модель CMOS</button>
+<p data-en="Original descriptor A, exactly 4096 bytes">Исходный дескриптор A, ровно 4096 байт</p>
+<input hidden id="fd" type="file"><button id="pick" data-en="Choose file">Выбрать файл</button> <span id="filename"></span><br>
+<button id="ba" data-en="Simulate B → A → B">Модель B → A → B</button>
+<button id="ab" data-en="Simulate A → B → A">Модель A → B → A</button>
+<div id="sim-file"></div></details>
+<button id="off"><svg viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg><span data-en="Shut down device">Выключить устройство</span></button>
+</div></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+const labels=document.querySelectorAll('[data-en]')
+for(const label of labels)label.dataset.ru=label.textContent
+let lang='en',once='',action='',pending='',current='',active=false,locked=false
+let info={ru:'',en:''},result={ru:'',en:''},brief=null,files=null
+const tr=(ru,en)=>lang==='ru'?ru:en
+const headers={'X-Lang':'both'}
+function syncState(r){
+ const code=r.headers.get('X-BIOS-State')
+ current=code==='A'||code==='B'?code:''
+}
+function buttons(state){
+ locked=state
+ document.documentElement.dataset.busy=state?'1':'0'
+ document.querySelectorAll('button').forEach(b=>b.disabled=state)
+ el('fix').disabled=state||current==='B'
+ el('restore').disabled=state||current==='A'
+}
+function session(on){
+ active=on
+ if(!on){el('ssh-login').hidden=true;el('ssh-password').textContent=''}
+ el('unlock').hidden=on
+ for(let id of ['logout','tools','footer','bios-panel'])el(id).hidden=!on
+ if(!on){current='';files=null;once=action=pending='';el('password').value='';el('password').focus()}
+}
+function drawFiles(){
+ const names={
+  backup:tr('Сохранено вручную','Saved manually'),
+  original:tr('Перед первым исправлением','Before first repair'),
+  again:tr('Перед повторным исправлением','Before repeat repair'),
+  restore:tr('Перед откатом','Before rollback'),
+  simulation:tr('Тестовая копия','Simulation only')
+ }
+ el('files').replaceChildren();el('sim-file').replaceChildren()
+ for(const f of files||[]){
+  if(!Object.prototype.hasOwnProperty.call(names,f.role))continue
+  const row=document.createElement('div')
+  row.className='copy'
+  row.innerHTML='<div class="fileline"><svg viewBox="0 0 24 24"><path d="M5 2h10l4 4v16H5zM14 2v6h5M9 12h6M9 16h6"/></svg><div><strong></strong><div class="sub"></div></div></div><button class="download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg><span></span></button>'
+  const state=f.state==='A'?tr('A · Исходные настройки','A · Original settings'):f.state==='B'?tr('B · Исправленные настройки','B · Corrected settings'):tr('Неизвестное состояние','Unknown state')
+  row.querySelector('strong').textContent=f.role==='simulation'?names.simulation:state
+  row.querySelector('.sub').textContent=(f.role==='simulation'?'':names[f.role]+'  ·  ')+f.file+'  ·  '+tr('16 МиБ','16 MiB')
+  const b=row.querySelector('button')
+  b.querySelector('span').textContent=tr('Скачать .nsr','Download .nsr')
+  b.onclick=()=>send('download-'+f.file.slice(0,-4),'',f.file)
+  el(f.role==='simulation'?'sim-file':'files').append(row)
+ }
+ el('empty').hidden=!!el('files').childElementCount
+ el('empty').textContent=files===null?tr('Список копий недоступен.','Backup list unavailable.'):tr('Сохранённых копий пока нет.','No saved backups yet.')
+}
+const stages={
+ prepare:['Проверка условий','Checking requirements'],
+ read1:['Чтение BIOS · 1 из 2','Reading BIOS · 1 of 2'],
+ read2:['Чтение BIOS · 2 из 2','Reading BIOS · 2 of 2'],
+ save:['Сверка чтений и сохранение копии на флешку','Comparing reads and saving the backup to USB'],
+ check:['Проверка контрольной суммы копии','Verifying the backup checksum'],
+ recheck:['Повторная проверка перед записью','Rechecking before writing'],
+ write:['Запись настроек SATA','Writing SATA settings'],
+ verify:['Проверка записи · 16 МиБ','Verifying the write · 16 MiB'],
+ journal:['Сохранение результата на флешке','Saving the result to USB'],
+ cancel:['Отмена операции…','Cancelling operation…'],
+ test:['Проверка записи на флешку','Testing USB storage'],
+ simulation:['Выполняется проверка на модели','Running the simulation'],
+ download:['Передача копии','Downloading the backup'],
+ bios:['Проверка доступа к меню BIOS','Checking BIOS menu access']
+}
+let job=null
+function drawProgress(){
+ if(!job)return
+ const seconds=Math.floor((Date.now()-job.start)/1000)
+ el('elapsed').textContent=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')
+ const label=tr(...stages[job.stage])
+ if(el('stage').textContent!==label)el('stage').textContent=label
+}
+function startProgress(op){
+ const commit=op.startsWith('CONFIRM-')
+ const poll=commit||['fix','restore','backup'].includes(op)
+ const stage=poll?(commit?'recheck':'prepare'):op.startsWith('download-')?'download':
+  ['model','cycle','cycle-a'].includes(op)?'simulation':['test','bios','cancel'].includes(op)?op:null
+ if(!stage)return
+ const work=job={start:Date.now(),stage}
+ el('progress').hidden=false
+ el('result-title').hidden=true
+ drawProgress()
+ el('result').scrollIntoView({block:'nearest'})
+ work.timer=setInterval(async()=>{
+  drawProgress()
+  if(!poll||work.busy)return
+  work.busy=true
+  try{
+   const r=await fetch('/progress',{headers:{'X-Live':'1'}})
+   const next=r.ok?await r.text():''
+   if(work===job&&Object.hasOwn(stages,next)){work.stage=next;drawProgress()}
+  }catch{}finally{work.busy=false}
+ },500)
+}
+function endProgress(){
+ if(!job)return
+ clearInterval(job.timer)
+ job=null
+ el('progress').hidden=true
+ el('result-title').hidden=false
+}
+function render(){
+ drawProgress()
+ document.documentElement.lang=el('lang').value=lang
+ for(const label of labels)label.textContent=label.dataset[lang]
+ el('info').textContent=info[lang]
+ const raw=info.ru,mask=raw.match(/AHCI PI=0x0([13])\b/)?.[1]
+ el('status').classList.toggle('good',mask==='3')
+ el('signal-icon').setAttribute('d',mask==='3'?'M4 12l5 5L20 6':'M12 5v9m0 4v1')
+ el('ports').textContent=mask==='3'?tr('Доступны оба порта SATA','Both SATA ports available'):mask==='1'?tr('Доступен только первый порт SATA','Only the first SATA port is available'):tr('Состояние портов SATA не определено','SATA port status unknown')
+ el('ip').textContent=[raw.split(' • ')[1]?.split('\n')[0],raw.includes('Intel N100 ·')?'Intel N100':'',mask?'AHCI 0x0'+mask:''].filter(Boolean).join('   ·   ')
+ el('usb').textContent=raw.includes('раздел копий доступен')?tr('Флешка доступна','USB ready'):tr('Проверьте флешку','Check USB drive')
+ for(const code of ['A','B']){
+  const box=el('option-'+code.toLowerCase())
+  box.classList.toggle('active',current===code)
+  box.querySelector('.badge').hidden=current!==code
+ }
+ el('result').hidden=!result[lang]
+ el('result').classList.toggle('summary',!!brief)
+ el('result-details').hidden=!brief
+ el('out').textContent=(brief||result)[lang]
+ el('more').textContent=brief?result[lang]:''
+ drawFiles()
+ buttons(locked)
+}
+function show(message,summary=null){
+ result=message;brief=summary
+ el('result-details').open=false
+ render()
+}
+try{if(localStorage.getItem('nsr-lang')==='ru')lang='ru'}catch{}
+render()
+document.documentElement.dataset.ready='1'
+el('lang').onchange=()=>{
+ lang=el('lang').value
+ try{localStorage.setItem('nsr-lang',lang)}catch{}
+ render()
+}
+async function copies(){
+ if(!active)return
+ try{
+  const r=await fetch('/copies',{headers})
+  files=r.ok?await r.json():null
+ }catch{files=null}
+}
+async function refresh(){
+ try{
+  const r=await fetch('/status',{headers})
+  info=await r.json()
+  if(r.ok)syncState(r)
+ }
+ catch{info={ru:'Не удалось получить диагностику.',en:'Could not load diagnostics.'}}
+ render()
+}
+el('refresh').onclick=async()=>{buttons(true);await refresh();await copies();buttons(false);render()}
+async function send(op,body='',filename=''){
+ if(locked)return
+ buttons(true)
+ el('decision').hidden=true
+ show({ru:'Дождитесь результата. Не отключайте питание.',en:'Wait for the result. Keep the device powered on.'})
+ startProgress(op)
+ try{
+ const r=await fetch('/'+op,{method:'POST',headers:{...headers,'X-Live':'1','X-Once':once},body})
+ once=r.headers.get('X-Once')||once
+ if(op==='resume'||r.ok&&['login','logout'].includes(op)||r.status===403){
+  const data=r.ok&&op!=='logout'?await r.json():null
+  session(!!data)
+  if(active){
+   syncState(r)
+   el('ssh-password').textContent=data.sshPassword||''
+   el('ssh-login').hidden=!data.sshPassword
+   el('password').value='';await copies();show({ru:'',en:''});return
+  }
+  if(op==='resume'){show({ru:'Для управления войдите в панель.',en:'Sign in to manage the device.'});return}
+ }
+ if(r.ok&&op.startsWith('download-')){
+  const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=filename;a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+  show({ru:'Копия передана браузеру',en:'Backup sent to the browser.'});return}
+ const message=await r.json()
+ const done=r.ok&&(op==='cancel'||op.startsWith('CONFIRM-'))
+ const m=message.ru.match(/CONFIRM-[a-f0-9]{48}$/)
+ const verified=message.ru.match(/Копия проверена \/ verified (Original|Corrected) /)
+ let summary=null
+ if(r.ok&&r.headers.get('X-BIOS-State')!==null)syncState(r)
+ if(verified)current=verified[1]==='Original'?'A':'B'
+ if(r.ok&&(op==='fix'||op==='restore')&&m){
+  pending=op
+  el('repair-warning').hidden=el('confirm-fix').hidden=op!=='fix'
+  el('rollback-warning').hidden=el('confirm-restore').hidden=op!=='restore'
+  el('attached').hidden=!message.ru.includes('Обнаружены SATA-диски')
+  el('tools').hidden=el('footer').hidden=el('bios-panel').hidden=true
+  action=m[0];el('decision').hidden=false
+  for(const key of ['ru','en'])message[key]=message[key].split(action)[0].split('Введите точно')[0].split('Confirm:')[0].split('N100-FD-COLD-')[0].split('\n').filter(line=>!line.includes('Обнаружены SATA-диски')&&!line.includes('SATA drives detected')).join('\n').trimEnd()
+ }else if(done){
+  if(message.ru.includes('OK SHA256=')&&message.ru.includes('PASS 16 MiB')){
+   current=pending==='restore'?'A':'B'
+   summary={ru:'Запись '+current+' проверена. Выключите устройство и обесточьте его на минуту. Для проверки снова загрузитесь с флешки.',en:'Write verified ('+current+'). Shut down, disconnect power for 60 seconds and boot from USB to check the ports.'}
+  }else if(!message.ru.includes('Отменено'))current=''
+  pending=action=''
+ }else if(op==='backup'&&r.ok&&verified&&!message.ru.includes('СТОП')){
+  summary={ru:'Копия BIOS сохранена на флешке. Контрольная сумма SHA-256 проверена.',en:'BIOS saved to USB. SHA-256 checksum verified.'}
+ }
+ if(active&&!action&&(['backup','cancel','cycle'].includes(op)||op.startsWith('CONFIRM-')))await copies()
+ if(done)session(true)
+ show(message,summary)
+ if(m||done||op==='backup'||message.ru.includes('СТОП'))el('result').scrollIntoView({block:'nearest'})
+ }catch{if(op==='resume')session(false);show({ru:'Связь потеряна. Не повторяйте операцию и не отключайте питание.',en:'Connection lost. Do not retry or turn off the device.'})}
+ finally{endProgress();buttons(false)}
+}
+document.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>send(b.dataset.op))
+el('off').onclick=()=>{if(window.confirm(lang==='ru'?'Штатно выключить устройство?':'Shut down the device?'))send('poweroff')}
+el('signin').onsubmit=e=>{e.preventDefault();const password=el('password').value;el('password').value='';send('login',JSON.stringify({user:el('user').value,password}))}
+el('logout').onclick=()=>send('logout')
+buttons(true);refresh().then(()=>{buttons(false);send('resume')})
+el('confirm').onclick=()=>send(action)
+el('pick').onclick=()=>el('fd').click()
+el('fd').onchange=()=>el('filename').textContent=el('fd').files[0]?.name||''
+for(let id of ['ba','ab'])el(id).onclick=async()=>{let f=el('fd').files[0];if(f&&f.size===4096)send(id==='ba'?'cycle':'cycle-a',await f.arrayBuffer());else show({ru:'Нужен файл 4096 байт',en:'Select a 4096-byte file.'})}
+</script></html>

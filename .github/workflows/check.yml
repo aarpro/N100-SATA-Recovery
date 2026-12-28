@@ -1,0 +1,81 @@
+name: N100 SATA Recovery
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Создать черновик бета-версии с ZIP в разделе Releases
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      digest: ${{ steps.check.outputs.digest }}
+      artifact: ${{ steps.zip.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Подготовить сборку
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools musl-dev musl meson ninja-build pkg-config linux-libc-dev
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libarchive-tools cpio kmod squashfs-tools e2fsprogs openssl dropbear-bin console-setup-linux dosfstools syslinux syslinux-common mtools grub-common grub-efi-amd64-bin qemu-system-x86 ovmf seabios
+          rustup target add x86_64-unknown-linux-musl
+      - name: Собрать образ и проверить UEFI, BIOS, FAT32 и панель
+        id: check
+        run: |
+          bash scripts/build.sh
+          v=$(python3 scripts/version.py)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "digest=$(cut -d' ' -f1 "target/review/live/N100-SATA-Recovery-$v.img.sha256")" >> "$GITHUB_OUTPUT"
+      - name: Упаковать только IMG
+        id: zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: N100-SATA-Recovery-${{ steps.check.outputs.version }}
+          path: target/review/live/N100-SATA-Recovery-${{ steps.check.outputs.version }}.img
+          compression-level: 9
+          if-no-files-found: error
+          retention-days: 7
+      - name: Ссылка на архив
+        env:
+          URL: ${{ steps.zip.outputs.artifact-url }}
+          DIGEST: ${{ steps.check.outputs.digest }}
+        run: |
+          echo "[Скачать ZIP с образом]($URL) · SHA-256 IMG $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.draft && github.ref == 'refs/heads/main'
+    needs: image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Проверить ZIP и сохранить черновик без публикации
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.image.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+          ARTIFACT: ${{ needs.image.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          name="N100-SATA-Recovery-$VERSION"
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT/zip" > "$name.zip"
+          test "$(unzip -Z1 "$name.zip")" = "$name.img"
+          unzip -p "$name.zip" "$name.img" | sha256sum | grep -Fx "$DIGEST  -"
+          zip_digest=$(sha256sum "$name.zip" | cut -d' ' -f1)
+          printf '%s\n\n' "Загрузочная флешка для восстановления второго порта SATA на Intel N100." "Распакуйте ZIP и запишите IMG на флешку с помощью Rufus. Инструкция и ограничения приведены в описании проекта." > notes.md
+          printf 'SHA-256 IMG `%s`\n\nSHA-256 ZIP `%s`\n' "$DIGEST" "$zip_digest" >> notes.md
+          grep -Fq "$DIGEST" notes.md
+          grep -Fq "$zip_digest" notes.md
+          gh release create "v$VERSION" "$name.zip" --draft --prerelease --target "$GITHUB_SHA" --title "N100 SATA Recovery $VERSION · Бета" --notes-file notes.md

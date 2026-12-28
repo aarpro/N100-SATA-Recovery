@@ -1,0 +1,63 @@
+"""Build-time restrictions for the pinned upstream flashrom 1.4.0 tree (GPL-2.0)."""
+from pathlib import Path
+
+def edit(s, old, new):
+    assert s.count(old) == 1, old
+    return s.replace(old, new)
+
+# No automatic board enables, PCI writes, Super I/O probing or alternate programmers.
+p = Path("internal.c")
+s = p.read_text()
+p.write_text(s[:s.index("static int get_params")] + """
+extern void *nsr_spi_bar;
+static int internal_init(const struct programmer_cfg *cfg)
+{
+    if (!nsr_spi_bar) return 1;
+    return ich_init_spi(cfg, nsr_spi_bar, CHIPSET_600_SERIES_ALDER_POINT);
+}
+""" + s[s.index("const struct programmer_entry programmer_internal"):])
+
+p = Path("flashrom.c")
+s = p.read_text()
+i = s.index("int ret = 1;",s.index("int prepare_flash_access("))
+j = s.index("flash->address_high_byte", i)
+assert "bp_func(flash)" in s[i:j]
+s = s[:i] + "int ret = 0; /* NSR: never change chip protection, even temporarily. */\n\t" + s[j:]
+p.write_text(s)
+
+p = Path("ichspi.c")
+s = p.read_text()
+s = edit(s, "(HSFS_FDONE | HSFS_FCERR)) == 0", "(HSFS_FDONE | HSFS_FCERR | HSFS_AEL)) == 0")
+s = edit(s, "if (hsfs & HSFS_FCERR) {","if (hsfs & (HSFS_FCERR | HSFS_AEL)) {")
+s = edit(s, "ich_init_opcodes(ich_gen);\n\n\tif (desc_valid)", """/* Only the dedicated hardware sequencer. */
+    if (ich_gen != CHIPSET_600_SERIES_ALDER_POINT || ich_spi_mode != ich_hwseq ||
+        !desc_valid || !(tmp2 & HSFS_FDOPSS) || (tmp2 & HSFS_SCIP))
+        return ERROR_FLASHROM_FATAL;
+
+    if (desc_valid)""")
+s = edit(s, "if (!ichspi_lock)\n\t\t\tich9_set_pr(reg_pr0, i, 0, 0);",
+         "/* NSR: never modify protected ranges. */")
+s = edit(s,"mmio_writeb(SSFS_FCERR, spibar + swseq_data.reg_ssfsc);","/* No software sequencing. */")
+s = edit(s, "switch (ich_spi_rw_restricted) {", """
+    if (ich_spi_rw_restricted & READ_PROT) return ERROR_FLASHROM_FATAL;
+    switch (ich_spi_rw_restricted) {""")
+s = edit(s,"msg_perr(\"Timed out waiting for RDID to complete.\\n\");","return;")
+s = edit(s,"ich_hwseq_get_flash_id(flash, ich_generation);","""ich_hwseq_get_flash_id(flash, ich_generation);
+    if (!hwseq_data->only_4k || hwseq_data->size_comp1 || total_size != 16777216 ||
+        flash->chip->manufacture_id != 0xef || flash->chip->model_id != 0x6018) {
+        return 0;
+    }""")
+s = edit(s,".write_register\t= ich_hwseq_write_status,", ".write_register = NULL,")
+s = edit(s,"erase_block = ich_hwseq_get_erase_block_size(addr,", """extern int nsr_erase(unsigned, unsigned);
+    if (!nsr_erase(addr,len)) return -1;
+    erase_block = ich_hwseq_get_erase_block_size(addr,""")
+k = s.index("{",s.index("static int ich_hwseq_write(struct")) + 1
+s = s[:k] + """
+    extern int nsr_program(unsigned, unsigned);
+    if (!nsr_program(addr,len)) return -1;
+""" + s[k:]
+p.write_text(s)
+
+for filename in ("ichspi.c", "internal.c", "flashrom.c"):
+    p = Path(filename)
+    p.write_text("/* Modified by N100 SATA Recovery, 2026-12-28: restricted Intel HWSEQ. */\n"+p.read_text())

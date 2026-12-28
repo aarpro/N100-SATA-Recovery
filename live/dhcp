@@ -1,0 +1,5 @@
+#!/bin/sh
+case "$1" in
+ bound|renew) ifconfig "$interface" "$ip" netmask "$subnet";;
+ deconfig|nak) ifconfig "$interface" 0.0.0.0;;
+esac

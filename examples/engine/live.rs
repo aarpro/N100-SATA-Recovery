@@ -1,0 +1,322 @@
+//! Live uses its own strict USB checks.
+use super::*;
+
+// A read-only session never needs to map the SATA controller's BAR5.
+pub(super) const BACKUP_ONLY: u32 = 0;
+
+// FAT32 has no hard links. Publish the verified staging file in one operation.
+// Refuse an existing destination, including a spelling that differs only in case.
+pub(super) fn publish(staging: &Path, target: &Path) -> backup::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    // Check Windows spelling independently of the kernel's VFAT name tables.
+    // RENAME_NOREPLACE still protects against a race after this scan.
+    let parent = target.parent().ok_or(Error::Destination)?;
+    let wanted = target.file_name().ok_or(Error::Destination)?.as_bytes();
+    for entry in fs::read_dir(parent).map_err(|_| Error::Destination)? {
+        let name = entry.map_err(|_| Error::Destination)?.file_name();
+        if name.as_bytes().eq_ignore_ascii_case(wanted) {
+            return Err(Error::Exists);
+        }
+    }
+    let old = CString::new(staging.as_os_str().as_bytes()).map_err(|_| Error::Destination)?;
+    let new = CString::new(target.as_os_str().as_bytes()).map_err(|_| Error::Destination)?;
+    // SAFETY: both NUL-terminated paths live through the synchronous syscall.
+    // Use the Linux syscall directly because musl may lack a renameat2 wrapper.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            old.as_ptr(),
+            libc::AT_FDCWD,
+            new.as_ptr(),
+            1u32, // RENAME_NOREPLACE
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else if io::Error::last_os_error().kind() == io::ErrorKind::AlreadyExists {
+        Err(Error::Exists)
+    } else {
+        Err(Error::Create)
+    }
+}
+
+pub(super) fn require_cpu() -> Res<()> {
+    let cpu = cpu_name()?;
+    if !cpu.contains("Intel") || !cpu.split_whitespace().any(|part| part == "N100") {
+        return Err("Требуется Intel N100".into());
+    }
+    Ok(())
+}
+
+// Capture BAR5 before the Linux AHCI driver claims it. Never unbind a driver.
+// The log alone cannot authorize an operation. The two observations must agree.
+const RAW: &str = "/run/nsr-pi.raw";
+const CHECKED: &str = "/run/nsr-pi.checked";
+
+fn tag(bdf: &str, value: u32) -> Res<String> {
+    Ok(format!("{} {bdf} {value}", boot()?))
+}
+
+fn read_record(path: &str, bdf: &str) -> Res<u32> {
+    let saved = text(path)?;
+    for v in [1, 3] {
+        if saved == tag(bdf, v)? {
+            return Ok(v);
+        }
+    }
+    Err("AHCI PI: stale boot or controller".into())
+}
+
+fn capture_pi() -> Res<()> {
+    require_cpu()?;
+    let bdf = pci("0x54d3")?;
+    let driver = format!("/sys/bus/pci/devices/{bdf}/driver");
+    if Path::new(&driver).try_exists()? {
+        return Err("AHCI already bound".into());
+    }
+    let mask = raw_pi(&bdf)?;
+    if !matches!(mask, 1 | 3) || mask != raw_pi(&bdf)? {
+        return Err("AHCI PI: invalid or unstable".into());
+    }
+    record(&mut private(Path::new(RAW))?, &tag(&bdf, mask)?)
+}
+
+fn driver_mask(log: &str, bdf: &str) -> Option<u32> {
+    let prefix = format!("ahci {bdf}: ");
+    let mut found = None;
+    for line in log.lines() {
+        let Some((_, msg)) = line.split_once(&prefix) else {
+            continue;
+        };
+        let Some((count, mask)) = msg.split_once(" ports implemented (port mask 0x") else {
+            continue;
+        };
+        let value = match (count, mask) {
+            ("1/1" | "1/2", "1)" | "01)") => 1,
+            ("2/2", "3)" | "03)") => 3,
+            _ => return None,
+        };
+        if found.replace(value).is_some_and(|old| old != value) {
+            return None;
+        }
+    }
+    found
+}
+
+fn kernel_log() -> Res<String> {
+    let out = Command::new("/bin/busybox").arg("dmesg").output()?;
+    if !out.status.success() {
+        return Err("AHCI: dmesg unavailable".into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn confirm_pi() -> Res<()> {
+    let bdf = pci("0x54d3")?;
+    require_ahci(&bdf)?;
+    let value = read_record(RAW, &bdf)?;
+    if driver_mask(&kernel_log()?, &bdf) != Some(value) {
+        return Err("AHCI: BAR5 and driver mask not confirmed".into());
+    }
+    record(&mut private(Path::new(CHECKED))?, &tag(&bdf, value)?)
+}
+
+pub(super) fn verified_pi(bdf: &str) -> Res<u32> {
+    if !Path::new(RAW).try_exists()? {
+        return raw_pi(bdf);
+    }
+    require_ahci(bdf)?;
+    let value = read_record(RAW, bdf)?;
+    if read_record(CHECKED, bdf)? != value {
+        return Err("AHCI PI: inconsistent capture".into());
+    }
+    Ok(value)
+}
+
+#[test]
+fn matching_driver_only() {
+    let one = "ahci 0000:00:17.0: 1/2 ports implemented (port mask 0x1)";
+    let two = "ahci 0000:00:17.0: 2/2 ports implemented (port mask 0x3)";
+    let bdf = "0000:00:17.0";
+    assert_eq!(driver_mask(one, bdf), Some(1));
+    assert_eq!(driver_mask(two, bdf), Some(3));
+    assert_eq!(driver_mask(one, "0000:00:18.0"), None);
+    assert_eq!(driver_mask(&format!("{one}\n{two}"), bdf), None);
+    assert_eq!(driver_mask(&two.replace("0x3", "0x1"), bdf), None);
+}
+
+pub(super) fn run(args: &[String]) -> Res<()> {
+    match args {
+        [op] if op == "capture-pi" => capture_pi(),
+        [op] if op == "confirm-pi" => confirm_pi(),
+        [op] if op == "rtc-info" => {
+            nvmem::live_info();
+            Ok(())
+        }
+        [op, path] if op == "bios-model" => {
+            n100_sata_recovery::menu_lab::file(Path::new(path)).map_err(|e| format!("{e:?}"))?;
+            println!("{}", n100_sata_recovery::menu_lab::OK);
+            Ok(())
+        }
+        [op, d, f] if matches!(op.as_str(), "fd-simulate" | "fd-simulate-a") => {
+            simulate(Path::new(d), f, op.trim_start_matches("fd-"), true)
+        }
+        [op] if matches!(op.as_str(), "diagnose" | "fix" | "restore" | "backup") => physical(op),
+        _ => Err("Live: команда недоступна".into()),
+    }
+}
+
+// Verify the same mount and USB parent on every Session check. No network fallback.
+pub(super) fn store() -> Res<(String, String)> {
+    let check = Command::new("/bin/live")
+        .arg("check")
+        .env_clear()
+        .output()?;
+    if !check.status.success() || check.stdout.is_empty() {
+        return Err("USB Live изменён или нет места".into());
+    }
+    Ok((hex(&check.stdout), boot()?))
+}
+// PI is an observation, never a substitute for board or device identity.
+fn diagnose() -> Res<()> {
+    let cpu = require_cpu();
+    if cpu.is_ok() {
+        println!("Intel N100 · сверка дескриптора при чтении SPI");
+    }
+    let spi = pci("0x54a4");
+    println!("PCI · единственный SPI 54a4={}", spi.is_ok());
+    let observation = pci("0x54d3").and_then(|ahci| {
+        pi(&ahci).map_err(|e| format!("чтение AHCI BAR5 через nsr-io: {e}").into())
+    });
+    if observation.is_ok() && Path::new(CHECKED).exists() {
+        println!("AHCI: BAR5 + Linux (boot)");
+    }
+    match &observation {
+        Ok(1) => println!("AHCI PI=0x01 · реализован порт 0"),
+        Ok(3) => println!("AHCI PI=0x03 · реализованы порты 0 и 1"),
+        Ok(v @ (0 | u32::MAX)) => println!("AHCI PI недоступна: недостоверное значение {v:#010x}"),
+        Ok(v) => println!("AHCI PI={v:#010x} · вне профиля"),
+        Err(e) => println!("AHCI PI недоступна: {e}"),
+    }
+    cpu?;
+    let spi = spi?;
+    if !matches!(observation, Ok(1 | 3)) {
+        println!("Резервная копия не требует чтения маски SATA");
+    }
+    let flags = String::from_utf8(call("status", &spi, Path::new("/"), None)?)?;
+    println!("{flags}");
+    if flags.split_whitespace().any(|f| f == "enable_on_write=1") {
+        println!("SPI · разрешение записи запрашивается после подтверждения");
+    }
+    Ok(())
+}
+
+fn physical(op: &str) -> Res<()> {
+    let lock = File::open("/run")?;
+    lock.try_lock()?;
+    if op == "diagnose" {
+        return diagnose();
+    }
+    require_cpu()?;
+    let spi = pci("0x54a4")?;
+    let ahci = pci("0x54d3")?;
+    let device = id()?;
+    let ports = if op == "backup" {
+        BACKUP_ONLY
+    } else {
+        match pi(&ahci)? {
+            v @ (1 | 3) => v,
+            _ => return Err("PI вне профиля".into()),
+        }
+    };
+    let flags = String::from_utf8(call("status", &spi, Path::new("/"), None)?)?;
+    println!("Intel N100 · {flags}");
+    let dir = PathBuf::from("/backup");
+    let mount = store()?;
+    let m = dir.metadata()?;
+    let mut s = Session {
+        model: None,
+        dir,
+        ctx: Context {
+            device,
+            origin: Origin::LiveFlashrom,
+        },
+        spi,
+        ahci,
+        ports,
+        mount,
+        boot: boot()?,
+        dev: m.dev(),
+        ino: m.ino(),
+    };
+    if !flags.split_whitespace().any(|v| v == "read=1") {
+        return Err("SPI read blocked".into());
+    }
+    if op == "backup" {
+        // Preserve earlier manual copies even after a second save on the same USB.
+        for i in 0..=999999 {
+            let n = if i == 0 {
+                String::from("backup")
+            } else {
+                format!("backup-{i:06}")
+            };
+            let used = |ext| s.dir.join(format!("{n}.{ext}")).try_exists();
+            if !used("nsr")? && !used("log")? {
+                return execute(&mut s, &n, Action::Backup);
+            }
+        }
+        return Err("USB: backup limit".into());
+    }
+    let route = history::scan(&s, None, op == "restore")?;
+    if route.last_boot.as_deref() == Some(&s.boot) {
+        return Err("Требуется холодный запуск".into());
+    }
+    if op == "fix" && ports == 3 {
+        let a = s.read()?;
+        s.check_now()?;
+        if a == s.read()? && inspect(&a) == Ok(State::Corrected) {
+            println!("Уже исправлено");
+            return Ok(());
+        }
+        return Err("Оба порта реализованы. Запись запрещена".into());
+    }
+    let flag = |name| flags.split_whitespace().any(|item| item == name);
+    if !(flag("control_ok=1") || flag("enable_on_write=1")) || !flag("descriptor=1") {
+        return Err("BCR / FRAP / PR / HSFS".into());
+    }
+    check_disks(&s.ahci)?;
+    let restore = matches!(route.action(), Action::Own(_) | Action::Revert);
+    if restore != (op == "restore") || ports != if restore { 3 } else { 1 } {
+        return Err("История и состояние портов не разрешают эту операцию".into());
+    }
+    let before = s.read()?;
+    if inspect(&before) == Ok(State::Unknown) {
+        return Err("Дескриптор SPI отличается от эталона N100. Запись запрещена".into());
+    }
+    match route.action() {
+        Action::Initial => {
+            initial(&before)?;
+        }
+        Action::Revert => {
+            original_from_b(&before)?;
+        }
+        Action::Own(n) | Action::Fix(n) => {
+            previous(&s, n, &before, restore)?;
+        }
+        _ => unreachable!(),
+    }
+    execute(&mut s, &route.name, route.action())
+}
+
+pub(super) fn require_ahci(bdf: &str) -> Res<()> {
+    let driver = PathBuf::from(format!("/sys/bus/pci/devices/{bdf}/driver"))
+        .canonicalize()
+        .map_err(|_| "Не подтверждено обнаружение SATA-дисков драйвером AHCI")?;
+    if driver != Path::new("/sys/bus/pci/drivers/ahci") {
+        return Err("AHCI driver".into());
+    }
+    Ok(())
+}
