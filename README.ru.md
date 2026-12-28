@@ -43,7 +43,7 @@
 
 На снимках показана версия `0.6.0-beta.1` с демонстрационными данными. Нажмите на снимок, чтобы увеличить его.
 
-[Результаты проверки и границы совместимости](docs/images.md) · [Сборка и выпуски](docs/build.md) · [Сообщить результат](https://github.com/aarpro/N100-SATA-Recovery/issues/new?template=compatibility.yml)
+[Результаты проверки и границы совместимости](docs/images.md) · [Сборка и выпуски](docs/build.md) · [Сообщить результат](https://github.com/aarpro/N100-SATA-Recovery/issues/new?template=ru-compatibility.yml)
 
 ## Отказ от гарантий и ограничение ответственности
 
