@@ -1,6 +1,6 @@
 # Build and release instructions
 
-[Русский](build.md) · **English** · [Back to the project](../README.en.md)
+**English** · [Русский](build.md) · [Back to the project](../README.md)
 
 The [GitHub Actions workflow](https://github.com/aarpro/N100-SATA-Recovery/actions/workflows/check.yml) runs on pushes to `main` and on pull requests. A standard build produces a ZIP with a single `.img` file at the top level. The run summary contains the download link and the SHA-256 checksum of the image.
 

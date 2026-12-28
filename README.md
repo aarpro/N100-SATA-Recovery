@@ -1,50 +1,50 @@
 # N100 SATA Recovery
 
-**Русский** · [English](README.en.md)
+**English** · [Русский](README.ru.md)
 
-Загрузочная флешка для диагностики и восстановления второго порта SATA на компьютерах и сетевых хранилищах с Intel N100, включая AOOSTAR R1, Topton N1, KingNovy R1 и Chatreey N100. Проект остаётся в стадии вечного бета-тестирования.
+A bootable USB tool for diagnosing and restoring a missing second SATA port on Intel N100 PCs and NAS devices, including the AOOSTAR R1, Topton N1, KingNovy R1 and Chatreey N100. This project will remain in beta.
 
 <p align="center">
-  <img src="docs/n100-sata.webp" width="360" alt="Устройство на Intel N100 со снятой крышкой и двумя открытыми отсеками для дисков SATA">
+  <img src="docs/n100-sata.webp" width="360" alt="Intel N100 device with the lid removed and both SATA drive bays open">
 </p>
 
-## Почему появилась утилита
+## Why we built this tool
 
-После очередного включения Chatreey N100 перестал видеть диск во втором отсеке. Диск пропал уже в BIOS. Первый отсек продолжал работать, заподозрили разъём, плату корзины или саму системную плату.
+One day, our Chatreey N100 started up without detecting the drive in the second bay. Even the BIOS could no longer see it. The first bay still worked, so we suspected the connector, the drive backplane or the motherboard.
 
-Ключевую подсказку дали журналы загрузки. В разных системах контроллер AHCI сообщал, что у него всего один порт (`0x01`). Даже при пустом отсеке второй порт должен был остаться в списке. Проверили настройки в прошивке и увидели, что линия второго порта назначена PCIe.
+The boot logs gave us the first clue. Across several operating systems, the AHCI controller reported just one port (`0x01`). Even with an empty bay, the second port should still have appeared. We checked the firmware and found that the lane for the second SATA port was assigned to PCIe.
 
-Изменили три байта в дескрипторе прошивки и полностью отключили питание. При следующем включении контроллер показал два порта (`0x03`), система увидела оба SATA SSD и оба NVMe. На той же плате мы повторили опыт с утилитой. После отката второй порт исчез, после исправления снова появился. Почему назначение линии изменилось изначально, выяснить не удалось.
+We changed three bytes in the firmware descriptor and disconnected power completely. On the next boot, the controller reported two ports (`0x03`). The system detected both SATA SSDs and both NVMe drives. We repeated the test on the same board using this tool. Rolling back made the second port disappear, and applying the fix brought it back. We still don’t know what caused the original change.
 
-## Кому подходит
+## Compatibility
 
-Результат проверен на **Chatreey N100 с платой HCN100-MI2 V0.3**. На AOOSTAR R1, Topton N1, KingNovy R1 и других моделях встречаются разные платы и прошивки. Утилита проверяет контроллеры и дескриптор конкретного устройства. Совпадения названия модели недостаточно.
+We verified the repair on a **Chatreey N100 with an HCN100-MI2 V0.3 motherboard**. The AOOSTAR R1, Topton N1, KingNovy R1 and other models can ship with different boards and firmware. A model name alone cannot establish compatibility. The tool checks the controllers and firmware descriptor on your device.
 
-Если уже видны оба порта, а диск пропадает, начните с проверки самого диска, питания и соединений. Маска `0x03` говорит о наличии портов, но не гарантирует исправность дисков.
+If the controller already reports both ports but a drive disappears, check the drive, its power supply and its connections first. A port mask of `0x03` tells you that both ports are present. It does not tell you whether the drives work.
 
-## Как пользоваться
+## How to use it
 
-1. Скачайте ZIP из [раздела выпусков](https://github.com/aarpro/N100-SATA-Recovery/releases). Распакуйте единственный файл `.img` и запишите его через Rufus на флешку объёмом от 1 ГБ. Данные на флешке будут стёрты.
-2. Подключите устройство к проводной сети и загрузитесь с флешки. Откройте в браузере адрес с монитора вида `http://IP:3333`. По умолчанию выбран английский язык, в шапке можно выбрать русский.
-3. Войдите под именем `root` с паролем `recovery`. Работайте в изолированной сети. Панель использует HTTP, SSH запускается автоматически на порту 22 с тем же паролем.
-4. Если второй порт пропал и панель показывает `0x01`, выберите **Исправить SATA**. До подтверждения можно отменить операцию. После успешной проверки записи выключите устройство, обесточьте его на минуту и снова загрузитесь с флешки. Проверьте маску `0x03` и наличие обоих дисков.
+1. Download the ZIP from [Releases](https://github.com/aarpro/N100-SATA-Recovery/releases). Extract the single `.img` file and use Rufus to write it to a USB drive of at least 1 GB. This erases the USB drive.
+2. Connect the device to a wired network and boot from USB. Open the address shown on the monitor in your browser (`http://<device-ip>:3333`). The panel opens in English. You can switch to Russian at the top of the page.
+3. Sign in as `root` with the password `recovery`. Use an isolated network. The panel uses unencrypted HTTP, and SSH starts automatically on port 22 with the same password.
+4. If the second port has disappeared and the panel shows `0x01`, select **Repair SATA**. You can cancel before confirming the write. Once the tool verifies the write, shut down the device, disconnect power for one minute and boot from USB again. Check for `0x03` and verify that the system detects both drives.
 
-**A** — исходные настройки. **B** — исправленные настройки второго порта. Кнопка **Откатить SATA** возвращает A. После отката второй порт может снова исчезнуть.
+**A** is the original configuration. **B** enables the second SATA port. **Roll back SATA** restores A. The second port may disappear again after a rollback.
 
-Перед записью утилита дважды читает прошивку, сравнивает результаты и проверяет полную копию. Копии `.nsr` доступны в панели и на втором разделе флешки FAT32. Чтобы сделать копию без исправления, выберите **Сохранить текущий BIOS**.
+Before writing, the tool reads the firmware twice, compares the results and verifies a full backup. You can download `.nsr` backups from the panel or copy them from the second USB partition (FAT32). To back up the firmware without applying a fix, select **Save current BIOS**.
 
-> Во время записи не отключайте питание. При сбое для восстановления платы может потребоваться внешний программатор. Сброс CMOS эти изменения не отменяет.
+> Keep the device powered on throughout the write. If the write fails, you may need an external programmer to recover the board. Clearing CMOS does not undo these changes.
 
-## Веб-панель до и после исправления
+## Web panel before and after repair
 
-| До исправления · `0x01` | После холодного запуска · `0x03` |
+| Before repair · `0x01` | After a full power cycle · `0x03` |
 | :--- | :--- |
-| [![Настройки A. Доступен только первый порт SATA.](docs/panel-before-ru.webp)](docs/panel-before-ru.webp) | [![Настройки B. Доступны оба порта SATA.](docs/panel-after-ru.webp)](docs/panel-after-ru.webp) |
+| [![Original settings A. Only the first SATA port is available.](docs/panel-before-en.webp)](docs/panel-before-en.webp) | [![Corrected settings B. Both SATA ports are available.](docs/panel-after-en.webp)](docs/panel-after-en.webp) |
 
-На снимках показана версия `0.6.0-beta.1` с демонстрационными данными. Нажмите на снимок, чтобы увеличить его.
+These screenshots show version `0.6.0-beta.1` with sample data. Select an image to enlarge it.
 
-[Результаты проверки и границы совместимости](docs/images.md) · [Сборка и выпуски](docs/build.md) · [Сообщить результат](https://github.com/aarpro/N100-SATA-Recovery/issues/new?template=compatibility.yml)
+[Test results and compatibility](docs/images.en.md) · [Build and release instructions](docs/build.en.md) · [Report your results](https://github.com/aarpro/N100-SATA-Recovery/issues/new?template=compatibility.yml)
 
-## Отказ от гарантий и ограничение ответственности
+## Warranty and liability
 
-Программа и документация предоставляются «как есть», без каких-либо гарантий. Вы используете их на свой страх и риск. В пределах, допускаемых применимым законодательством, авторы не несут ответственности за потерю данных, повреждение оборудования или иной ущерб, связанный с использованием программы и документации.
+The software and documentation are provided as is, without warranty of any kind. Use them at your own risk. To the extent permitted by applicable law, the authors are not liable for data loss, hardware damage or other harm arising from use of the software or documentation.

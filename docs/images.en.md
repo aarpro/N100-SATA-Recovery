@@ -1,6 +1,6 @@
 # Second SATA port test results and compatibility
 
-[Русский](images.md) · **English** · [Back to the project](../README.en.md)
+**English** · [Русский](images.md) · [Back to the project](../README.md)
 
 On our **Chatreey N100 with an HCN100-MI2 V0.3 motherboard**, HSIO lane 11 was assigned to PCIe. We tested version `0.5.11` on this board, disconnecting power completely after each change. We checked the AHCI port mask at the next boot.
 
