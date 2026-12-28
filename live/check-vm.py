@@ -115,7 +115,8 @@ def check_actions(browser, html):
             return route.fulfill(content_type="text/html; charset=utf-8", body=html)
         if op == "overview":
             return route.fulfill(json=dict(drives=[dict(Port=1, Model="Private <sample>", Bytes=10**13)],
-                                           free=178*1024**2, check="restored"))
+                                           free=178*1024**2, check="restored",setup=True,menu="enable fake",
+                                           links=[dict(Port=1,Speed="6.0",Errors=1,Reconnects=2,Observed=True)]))
         if op == "copies":
             return route.fulfill(json=[dict(role="backup", state="B", file="backup.nsr")])
         if route.request.method == "POST":
@@ -141,7 +142,15 @@ def check_actions(browser, html):
     page.wait_for_selector("#ssh-login")
     require(page.inner_text("#ssh-password") == "recovery", "SSH password on resume")
     check_state("")  # A visible SATA mask and an old backup do not identify the current BIOS.
-    require(page.is_hidden("#bios-panel") and page.is_visible("#restart"), "device controls")
+    require(page.is_visible("#restart") and page.is_hidden("#menu-action"), "device controls")
+    require("6 Гбит/с" in page.inner_text("#drives") and "Повторных подключений 2" in page.inner_text("#drives"),"link speed and events")
+    require("контакты" in page.inner_text("#hint"),"unstable link guidance")
+    require(page.locator(".ver").get_attribute("href").endswith("/releases"),"project link")
+    page.click("#menu summary")
+    require(page.is_visible("#setup") and page.is_visible("#menu-action"),"BIOS controls")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    page.click("#menu-action")
+    page.click("#menu summary")
     require("восстановлен" not in page.inner_text("#boot-check"), "success without descriptor")
     require("Порт 1" in page.inner_text("#drives") and "10 ТБ" in page.inner_text("#drives")
             and "<sample>" in page.inner_text("#drives"), "port, model and capacity")
@@ -273,12 +282,14 @@ def scenario(root, boot, descriptor, old):
             client.close()
             return body
 
-        require(b"0.6.0-beta.4" in request("status"), "Live")
-        require(b"0.6.0-beta.4" in request("status", host="10.0.2.15:3333"), "IPv4")
+        require(b"0.6.0-beta.5" in request("status"), "Live")
+        require(b"0.6.0-beta.5" in request("status", host="10.0.2.15:3333"), "IPv4")
         require(b'id="signin"' in request("", host="10.0.2.15:3333"), "IPv4 login form")
         request("status", expected=403, host="10.0.2.15:4333")
         request("progress", expected=204)
         request("fix", expected=403)
+        request("menu-enable", expected=403)
+        request("menu-restore", expected=403)
         request("overview", expected=403)
         request("resume", expected=403)
         request("access", expected=403)
@@ -401,7 +412,11 @@ def scenario(root, boot, descriptor, old):
             require(len(file) == 16777321 and file[8] == 7 and
                     hashlib.sha256(file[:-64]).hexdigest().encode() == file[-64:], "NSR")
             saved = hashlib.sha256(file).digest()
-        require(b'"free":' in request("overview"), "authenticated overview")
+        overview = json.loads(request("overview"))
+        require(overview["free"]>0 and overview["menu"]=="unsupported","storage and unsupported RTC")
+        require("не изменены" in request("menu-enable", b"HCN100-MI2 V0.3 enable fake").decode(), "no RTC changes")
+        if boot == "BIOS":
+            require(not overview["setup"],"legacy setup")
         request("reboot" if boot == "UEFI" else "poweroff")
         require(vm.wait(timeout=30) == 0, "shutdown")
         print(boot, "OK · DHCP, HTTP 3333, headless root login, resume, logout, stale cookie refusal, CSRF, replay, CMOS model, profile refusals, USB,", "restart" if boot == "UEFI" else "shutdown")

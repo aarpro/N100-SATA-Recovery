@@ -42,6 +42,9 @@ def check_reads():
                                  input=b"",capture_output=True,timeout=30)
                 assert p.returncode==(0 if info else 19), (case,op,p.returncode,p.stderr[-200:])
                 expected=(info if op=="identify" else raw[:4096] if op=="read-sector" else raw) if info else b""
+                if op=="identify" and p.stdout.startswith(b"SPI model: "):
+                    title,p.stdout=p.stdout.split(b"\n",1)
+                    assert 11 < len(title) < 150 and info
                 assert p.stdout==expected, (case,op,len(p.stdout),p.stdout[:96],p.stderr[-200:])
                 assert b"erase=0 program=0" in p.stderr and b"BCR restored=" in p.stderr
             print("identify + read",case,info,"PASS")

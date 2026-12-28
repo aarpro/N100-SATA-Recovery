@@ -74,7 +74,7 @@ jobs:
           test "$(unzip -Z1 "$name.zip")" = "$name.img"
           unzip -p "$name.zip" "$name.img" | sha256sum | grep -Fx "$DIGEST  -"
           zip_digest=$(sha256sum "$name.zip" | cut -d' ' -f1)
-          printf '%s\n\n' "![ZIP downloads](https://img.shields.io/github/downloads/$GH_REPO/v$VERSION/$name.zip?displayAssetName=false&label=ZIP%20downloads)" > notes.md
+          printf '%s\n\n' "![ZIP downloads](https://img.shields.io/github/downloads/$GH_REPO/v$VERSION/total?label=ZIP%20downloads&cacheSeconds=300)" > notes.md
           printf '%s\n\n' "Загрузочная флешка для восстановления второго порта SATA на Intel N100." "Распакуйте ZIP и запишите IMG на флешку с помощью Rufus. Инструкция и ограничения приведены в описании проекта." >> notes.md
           printf 'SHA-256 IMG `%s`\n\nSHA-256 ZIP `%s`\n' "$DIGEST" "$zip_digest" >> notes.md
           grep -Fq "$DIGEST" notes.md

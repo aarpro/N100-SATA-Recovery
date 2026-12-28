@@ -152,6 +152,7 @@ pub(super) fn run(args: &[String]) -> Res<()> {
     match args {
         [op] if op == "capture-pi" => capture_pi(),
         [op] if op == "confirm-pi" => confirm_pi(),
+        [op] if matches!(op.as_str(),"menu-status" | "menu-enable" | "menu-restore") => nvmem::menu(op),
         [op] if op == "rtc-info" => {
             nvmem::live_info();
             Ok(())

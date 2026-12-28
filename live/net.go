@@ -72,9 +72,7 @@ func listCopies(w http.ResponseWriter, r *http.Request) {
 	defer gate.Unlock()
 	if task == nil && r.URL.Path == "/overview" {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		json.NewEncoder(w).Encode(map[string]any{
-			"drives": sataDrives("/sys"), "free": freeBytes(), "check": bootResult,
-		})
+		json.NewEncoder(w).Encode(overviewData())
 		return
 	}
 	if task != nil || !ready() {

@@ -47,3 +47,22 @@ func TestDrivesByControllerPort(t *testing.T) {
 		t.Fatal("guessed a port number")
 	}
 }
+
+func TestLinkLog(t *testing.T) {
+	log := "[   1.23] ata9: SATA link up 6.0 Gbps\n[   2.34] ata9.00: exception Emask 0x10 SAct 0x0\n[   2.36] ata9: SATA link down\n[  3.40] ata9: SATA link up 3.0 Gbps\n[   3.42] ata90: SError: { BadCRC }\n[   3.50] ata5: SATA link down"
+	r := linkEvents("ata9","3.0 Gbps",log,1)
+	if r.Speed!="3.0" || r.Errors!=2 || r.Reconnects!=1 || !r.Observed { t.Fatal(r) }
+	r = linkEvents("ata5","unknown",log,0)
+	if r.Errors!=0 || r.Reconnects!=0 || r.Speed!="" || !r.Observed { t.Fatal(r) }
+	if linkEvents("ata6","","",1).Observed { t.Fatal("missing log") }
+}
+
+func TestSetupVariable(t *testing.T) {
+	s := []byte{6,0,0,0,1,0,0,0,0,0,0,0}
+	current := []byte{7,0,0,0,2,0,0,0,1,0,0,0}
+	if next:=setupValue(s,current);len(next)!=12 || next[4]!=3 || next[8]!=1 || current[4]!=2 { t.Fatal(next) }
+	if next:=setupValue(s,nil);len(next)!=12 || next[4]!=1 || next[0]!=7 { t.Fatal(next) }
+	if setupValue(s,current[:11])!=nil || setupValue(s,s)!=nil { t.Fatal("invalid variable") }
+	s[4]=2
+	if setupValue(s,current)!=nil { t.Fatal("unsupported") }
+}

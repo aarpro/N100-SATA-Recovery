@@ -33,6 +33,8 @@ If the controller already reports both ports but a drive disappears, check the d
 
 After you boot from the same USB drive, the panel checks the firmware (A or B) and confirms whether the second port is back. It lists each SATA drive by port, model and capacity. **Copy report** copies a summary for GitHub or a forum without network addresses, credentials or drive identifiers.
 
+The panel shows link speed and warnings from the current boot log. **Advanced BIOS menu** is an independent, experimental option for Chatreey N100 HCN100-MI2 V0.3 with the May 8, 2024 BIOS only. Check the board label before confirming. It changes one CMOS byte and saves the previous value in menu.cm01 on USB. Keep this file for rollback. The SATA repair does not require this option.
+
 **A** is the original configuration. **B** enables the second SATA port. **Roll back SATA** restores A. The second port may disappear again after a rollback.
 
 Before writing, the tool reads the firmware twice, compares the results and verifies a full backup. You can download `.nsr` backups from the panel or copy them from the second USB partition (FAT32). To back up the firmware without applying a fix, select **Save current BIOS**.

@@ -391,13 +391,29 @@ func operation(owner, op string, data []byte) string {
 		}
 		return string(out)
 	}
-	if (op == "poweroff" || op == "reboot") && owner != "" {
+	if (op == "menu-enable" || op == "menu-restore") && owner != "" {
+		return menuCommand(op,data)
+	}
+	if (op == "poweroff" || op == "reboot" || op == "setup") && owner != "" {
+		if op == "setup" && (bootResult == "pending" || !setupAvailable()) {
+			return "Прямой вход в BIOS недоступен."
+		}
 		cmd, msg := syscall.LINUX_REBOOT_CMD_POWER_OFF, "Выключение. Уберите флешку только после остановки."
 		if op == "reboot" {
 			cmd, msg = syscall.LINUX_REBOOT_CMD_RESTART, "Перезагрузка устройства."
 		}
 		if dev != "" && syscall.Unmount(volume, 0) != nil {
 			return "USB занят, действие отменено"
+		}
+		if op == "setup" {
+			if !firmwareSetup(true) {
+				if dev != "" {
+					dev = ""
+					storage = mountStore()
+				}
+				return "Не удалось подтвердить вход в BIOS. Перезагрузка отменена."
+			}
+			cmd, msg = syscall.LINUX_REBOOT_CMD_RESTART, "Перезагрузка в BIOS."
 		}
 		stop = true
 		go func() {

@@ -132,7 +132,7 @@ fn discover() -> Res<Provider> {
 
 // Live: probe metadata only. No SPI or DMI prerequisite and no CMOS data I/O.
 pub(super) fn live_info() {
-    println!("RTC NVMEM · проверка без чтения ячейки. Запись и возврат запрещены.");
+    println!("RTC NVMEM · проверка без чтения ячейки. Изменения через эту команду запрещены.");
     if !Path::new(BUS).join(NODE).is_symlink() {
         println!("Нет cmos_nvram0 на шине NVMEM.");
     } else {
@@ -147,5 +147,162 @@ pub(super) fn live_info() {
             Err(e) => println!("Поставщик или таблица RTC не подтверждены: {e}"),
         }
     }
-    println!("Запись CMOS в этой сборке отключена. Доступ к 0x6F не доказан.");
+
+}
+
+// Separate from the SPI repair. Only the single owner-tested HCN100-MI2
+// profile is supported. DMI blanks are NOT positive board identification:
+// the physical label must be explicitly confirmed in the panel.
+use n100_sata_recovery::bios::{self, Failure, Record, INDEX, ON};
+use std::os::unix::fs::FileExt;
+const CELL: u64 = (INDEX - 14) as u64;
+const ROOT: &str = "/backup";
+const SAVE: &str = "/backup/menu.cm01";
+
+fn dmi_matches(board: &str, rev: &str, date: &str) -> bool {
+    date == "05/08/2024"
+        && ["HCN100-MI2", "Default string"].contains(&board)
+        && ["V0.3", "0.3", "Default string"].contains(&rev)
+}
+
+fn supported() -> Res<()> {
+    live::require_cpu()?;
+    pci("0x54a4")?;
+    pci("0x54d3")?;
+    if text("/proc/sys/kernel/osrelease")? != "6.12.115-0-lts"
+        || !dmi_matches(&text("/sys/class/dmi/id/board_name")?,
+                        &text("/sys/class/dmi/id/board_version")?,
+                        &text("/sys/class/dmi/id/bios_date")?) {
+        return Err("unconfirmed board".into());
+    }
+    let provider = discover()?;
+    if provider.ro || provider.alarm.contains(&INDEX) || CELL >= provider.len {
+        return Err("unavailable RTC".into());
+    }
+    Ok(())
+}
+
+struct Rtc {
+    file: File,
+    key: bios::Id,
+    mount: (String,String),
+    confirmed: bool,
+}
+impl Rtc {
+    fn stable(&self) -> Res<()> {
+        supported()?;
+        let path = Path::new(BUS).join(NODE).join("nvmem");
+        let a = self.file.metadata()?;
+        let b = regular(&path)?.metadata()?;
+        if (a.dev(),a.ino()) != (b.dev(),b.ino()) || self.key != id()? || self.mount != live::store()? {
+            return Err("changed".into());
+        }
+        Ok(())
+    }
+    fn byte(&self) -> Result<u8,Failure> {
+        let mut a = [0];
+        let mut b = [0];
+        if self.file.read_at(&mut a,CELL).ok()!=Some(1) ||
+           self.file.read_at(&mut b,CELL).ok()!=Some(1) || a!=b {
+            return Err(Failure::Read);
+        }
+        Ok(a[0])
+    }
+}
+
+impl bios::Session for Rtc {
+    fn evidence(&self) -> Result<bios::Evidence<'_>,Failure> {
+        if !self.confirmed { return Err(Failure::Confirmation); }
+        self.stable().map_err(|_| Failure::Identity)?;
+        // Physical label attestation plus the observed firmware date, checked above.
+        Ok(bios::Evidence { model:"Chatreey N100", board:"HCN100-MI2", revision:"V0.3",
+              bios_date:"2024-05-08", verified_id:Some(self.key), exclusive_byte_access:true })
+    }
+    fn read(&mut self, index:u8) -> Result<u8,Failure> {
+        if index != INDEX { return Err(Failure::Isolation); }
+        self.byte()
+    }
+    fn write_byte(&mut self, index:u8, value:u8) -> Result<(),Failure> {
+        if index != INDEX || !self.confirmed { return Err(Failure::Isolation); }
+        if self.file.write_at(&[value], CELL).ok()!=Some(1) { return Err(Failure::Write); }
+        Ok(())
+    }
+    fn load(&mut self) -> Result<Option<Record>,Failure> {
+        let path = Path::new(SAVE);
+        if !path.try_exists().map_err(|_| Failure::Backup)? { return Ok(None); }
+        let r: Record = bounded(path,102).map_err(|_| Failure::Backup)?.try_into().map_err(|_| Failure::Backup)?;
+        if r[37] == ON || r != bios::record(self.key,r[37]) { return Err(Failure::Backup); }
+        Ok(Some(r))
+    }
+    fn create_new(&mut self, data:Record) -> Result<(),Failure> {
+        let save = || -> Res<()> {
+            self.stable()?;
+            let tmp = Path::new(ROOT).join(format!("menu-{}.tmp",boot()?));
+            let mut f = private(&tmp)?;
+            f.write_all(&data)?;
+            f.sync_all()?;
+            drop(f);
+            live::publish(&tmp,Path::new(SAVE)).map_err(err)?;
+            File::open(ROOT)?.sync_all()?;
+            Ok(())
+        };
+        save().map_err(|_| Failure::Backup)
+    }
+}
+
+fn choice(current:u8, original:Option<u8>) -> &'static str {
+    match (current,original) {
+        (ON,None) => "manual",
+        (ON,Some(_)) => "restore",
+        (v,Some(old)) if old != v => "changed",
+        _ => "enable",
+    }
+}
+
+pub(super) fn menu(op:&str) -> Res<()> {
+    use bios::Session as _;
+    let lock = File::open("/run")?;
+    lock.try_lock()?;
+    supported()?;
+    let write = op != "menu-status";
+    let path = Path::new(BUS).join(NODE).join("nvmem");
+    let file = OpenOptions::new().read(true).write(write).custom_flags(NOFOLLOW).open(path)?;
+    file.try_lock()?;
+    let mut rtc = Rtc { file, key:id()?, mount:live::store()?, confirmed:false };
+    let before = rtc.byte().map_err(|_| "read")?;
+    let saved = rtc.load().map_err(|_| "backup")?;
+    let kind = choice(before,saved.map(|r|r[37]));
+    let challenge = hex(format!("{:?}:{:?}:{:?}:{before}",rtc.mount,rtc.key,saved).as_bytes());
+    if !write {
+        println!("{kind} {challenge}");
+        return Ok(());
+    }
+    let mut ack=String::new();
+    io::stdin().take(128).read_to_string(&mut ack)?;
+    if ack != format!("HCN100-MI2 V0.3 {kind} {challenge}") {
+        return Err("confirmation".into());
+    }
+    let (action,after) = match (op,kind,saved) {
+        ("menu-enable","enable",_) => (bios::Action::Enable,ON),
+        ("menu-restore","restore",Some(r)) => (bios::Action::Restore,r[37]),
+        _ => return Err("stale".into()),
+    };
+    rtc.confirmed = true;
+    let result = bios::execute(&mut rtc,action,|r| r.before==before && r.after==after);
+    if result != Ok(bios::Outcome::Verified(after)) { return Err("unverified".into()); }
+    println!("verified");
+    Ok(())
+}
+
+#[test]
+fn rtc_menu_guards() {
+    assert_eq!(CELL,0x61);
+    assert!(dmi_matches("HCN100-MI2","V0.3","05/08/2024"));
+    assert!(!dmi_matches("HCN100-MI2","V0.4","05/08/2024"));
+    assert!(!dmi_matches("Other","V0.3","05/08/2024"));
+    assert!(!dmi_matches("Default string","Default string","11/29/2023"));
+    assert_eq!(choice(ON,None),"manual");
+    assert_eq!(choice(ON,Some(0x37)),"restore");
+    assert_eq!(choice(0x37,Some(0x37)),"enable");
+    assert_eq!(choice(0x38,Some(0x37)),"changed");
 }

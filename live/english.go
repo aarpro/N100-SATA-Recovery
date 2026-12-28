@@ -5,6 +5,12 @@ import "strings"
 // Переводим ответ после разбора протокола. Команды, коды подтверждения,
 // контрольные суммы и сами копии должны оставаться неизменными.
 var englishText = strings.NewReplacer(
+	"Настройки не изменены. Обновите страницу и проверьте совместимость.", "No changes made. Refresh and check compatibility.",
+	"Не удалось подтвердить изменение CMOS. Проверьте состояние меню, не повторяйте запись.", "Could not verify the CMOS change. Check the menu state. Do not retry.",
+	"Значение CMOS проверено. Перезагрузите устройство и проверьте меню BIOS.", "CMOS value verified. Restart and check the BIOS menu.",
+	"Прямой вход в BIOS недоступен.", "Direct BIOS entry is unavailable.",
+	"Не удалось подтвердить вход в BIOS. Перезагрузка отменена.", "Could not verify the firmware setup request. Restart cancelled.",
+	"Перезагрузка в BIOS.", "Restarting into BIOS.",
 	"Подождите перед повторным входом", "Please wait before signing in again",
 	"Дождитесь завершения операции", "Wait for the operation to finish",
 	"Вход отклонён", "Sign-in rejected",

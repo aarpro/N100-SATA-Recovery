@@ -1,4 +1,4 @@
-//! Independent of SPI and AHCI. No production hardware adapter is qualified.
+//! Independent of SPI and AHCI. Live RTC support is experimental.
 use crate::hash;
 pub const INDEX: u8 = 0x6f;
 pub const ON: u8 = 0x5a;
@@ -55,7 +55,7 @@ impl Evidence<'_> {
 }
 /// Fixed format: profile/version, device fingerprint, absolute index, original, SHA-256 hex.
 pub type Record = [u8; 102];
-fn record(id: Id, original: u8) -> Record {
+pub fn record(id: Id, original: u8) -> Record {
     let mut r = [0; 102];
     r[..4].copy_from_slice(b"CM01");
     r[4..36].copy_from_slice(&id);
@@ -142,7 +142,7 @@ pub fn labels(ru: bool) -> &'static [&'static str; 6] {
         &EN
     }
 }
-/// All shipping targets fail before hardware I/O. No simulated state.
+/// Fallback for unsupported platforms.
 pub fn blocked(action: Action, ru: bool) -> (&'static str, &'static str) {
     let l = labels(ru);
     (

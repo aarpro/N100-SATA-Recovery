@@ -48,6 +48,8 @@ lookup = "const struct flashchip *entry = flash_id_to_entry(mfg_id, model_id);"
 s = edit(s, lookup, lookup + """
     // A missing entry is fine. Never disregard known conflicting geometry
     // or a device explicitly marked as unsuitable for writing or erasing.
+    extern void nsr_part(const char *, const char *);
+    if (entry) nsr_part(entry->vendor, entry->name);
     extern void nsr_rdid(unsigned, unsigned, int);
     nsr_rdid(mfg_id, model_id, entry && (
         entry->total_size != 16384 || entry->page_size < 64 ||

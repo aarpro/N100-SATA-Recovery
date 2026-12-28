@@ -14,12 +14,12 @@ mkdir -p "$r"
 (cd target/review/io && sha256sum -c SHA256SUMS >/dev/null)
 export NSR_IO_HASH=$(sha256sum target/review/io/nsr-io|cut -d' ' -f1)
 CARGO_TARGET_DIR=target/live cargo build --release --locked --example n100-live --target x86_64-unknown-linux-musl
-CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$d/live" live/main.go live/net.go live/storage.go live/screen.go live/english.go live/overview.go
+CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$d/live" live/main.go live/net.go live/storage.go live/screen.go live/english.go live/overview.go live/firmware.go
 cd "$d"
 bsdtar xf "$iso" boot
 chmod -R u+rwX boot
 gzip -dc boot/initramfs-lts | (cd root; cpio -idm --quiet --no-absolute-filenames)
-unsquashfs -processors 2 -no-progress -d extras boot/modloop-lts 'modules/*/kernel/drivers/net/ethernet/intel/igc/*' 'modules/*/kernel/drivers/net/ethernet/intel/igb/*' 'modules/*/kernel/drivers/net/ethernet/intel/e1000e/*' 'modules/*/kernel/drivers/ptp/*' 'modules/*/kernel/drivers/pps/*' 'modules/*/kernel/drivers/i2c/algos/*' 'modules/*/kernel/drivers/hwmon/*' 'modules/*/kernel/drivers/dca/*' 'modules/*/kernel/net/packet/*'
+unsquashfs -processors 2 -no-progress -d extras boot/modloop-lts 'modules/*/kernel/drivers/net/ethernet/intel/igc/*' 'modules/*/kernel/drivers/net/ethernet/intel/igb/*' 'modules/*/kernel/drivers/net/ethernet/intel/e1000e/*' 'modules/*/kernel/drivers/ptp/*' 'modules/*/kernel/drivers/pps/*' 'modules/*/kernel/drivers/i2c/algos/*' 'modules/*/kernel/drivers/hwmon/*' 'modules/*/kernel/drivers/dca/*' 'modules/*/kernel/net/packet/*' 'modules/*/kernel/fs/efivarfs/*'
 chmod -R u+rwX extras root
 # Omit the distribution's unrelated device firmware from the initramfs.
 if test -d root/lib/firmware; then mv root/lib/firmware excluded-firmware; fi

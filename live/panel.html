@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>N100 SATA Recovery · 0.6.0-beta.4</title>
+<title>N100 SATA Recovery · 0.6.0-beta.5</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#172e3e;--muted:#526778;--line:#d8e1e6;--teal:#086c60;--sky:#f4f7f9}
@@ -56,6 +56,17 @@ main{padding:18px 0 24px}
 #boot-check.ok{color:#075d51;background:#e1f6ee}
 #drives .copy{margin-top:10px;padding-top:10px;overflow-wrap:anywhere}
 #report-text{width:100%;height:9em;font:14px/1.5 monospace;margin-top:8px}
+.ver{text-decoration:none}.ver:hover{text-decoration:underline}
+#drives .copy{display:grid;grid-template-columns:1fr auto}
+#drives .sub{grid-column:1/-1}
+#hint{font-size:14px;color:var(--teal);margin-top:12px}
+#hint.warn{color:#884800}
+#hint.bad{color:#a53a21}
+#menu{padding-block:0}
+#menu-state{float:right;font-size:13px;font-weight:500;color:var(--muted)}
+#menu-state.on{color:var(--teal)}
+#menu p{margin-bottom:10px}
+@media(max-width:600px){#menu-state{float:none;display:block;padding-left:24px}}
 #report{padding:7px 12px;font-size:14px}
 summary{font-weight:600;list-style:none;padding:14px 0}
 summary::-webkit-details-marker{display:none}
@@ -101,7 +112,7 @@ footer .row{align-items:flex-start}
 <header><div class="wrap">
 <div class="row"><div class="brand">
 <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 1v3m4-3v3m4-3v3M8 20v3m4-3v3m4-3v3M1 8h3m-3 4h3m-3 4h3M20 8h3m-3 4h3m-3 4h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
-<h1>N100 SATA Recovery</h1><span class="ver">0.6.0-beta.4</span></div>
+<h1>N100 SATA Recovery</h1><a class="ver" href="https://github.com/aarpro/N100-SATA-Recovery/releases" target="_blank" rel="noopener noreferrer">0.6.0-beta.5</a></div>
 <div class="actions"><select id="lang" aria-label="Язык / Language"><option value="en" lang="en" selected>English</option><option value="ru" lang="ru">Русский</option></select>
 <button hidden id="logout" data-en="Sign out">Выйти</button></div></div>
 <p><span data-en="SSH starts automatically on port 22.">SSH запускается автоматически на порту 22.</span>
@@ -123,9 +134,9 @@ footer .row{align-items:flex-start}
 </div></section>
 <div id="tools" hidden>
 <p id="boot-check" hidden role="status"></p>
-<section class="box"><div class="row"><h2 data-en="Detected SATA drives">Обнаруженные диски SATA</h2>
+<section class="box"><div class="row"><h2 data-en="SATA ports and drives">Порты и диски SATA</h2>
 <button id="report" data-en="Copy report">Скопировать отчёт</button></div>
-<div id="drives"></div>
+<div id="drives"></div><p id="hint" role="status"></p>
 <div id="report-note" class="sub" role="status" hidden></div>
 <textarea id="report-text" readonly hidden aria-label="Report / Отчёт"></textarea></section>
 <section class="box"><h2 data-en="Second SATA port">Второй порт SATA</h2>
@@ -146,6 +157,11 @@ footer .row{align-items:flex-start}
 <button id="backup" data-op="backup"><svg viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3zM8 3v6h8V3M7 21v-8h10v8"/></svg><span data-en="Save current BIOS">Сохранить текущий BIOS</span></button></div>
 <div id="space" class="sub"></div><div id="files"></div><p class="sub" id="empty"></p>
 </section>
+<details id="menu" class="box"><summary><span data-en="Advanced BIOS menu">Расширенное меню BIOS</span><span id="menu-state"></span></summary>
+<p id="menu-note" class="sub"></p>
+<div class="actions"><button id="menu-action" class="primary" hidden></button>
+<button id="setup" hidden data-en="Restart into BIOS">Перезагрузить в BIOS</button></div>
+</details>
 </div>
 <section class="box" id="result" hidden><h2 id="result-title" data-en="Result">Результат</h2>
 <div id="progress" hidden>
@@ -201,7 +217,7 @@ function session(on){
  if(!on){el('ssh-login').hidden=true;el('ssh-password').textContent=''}
  el('unlock').hidden=on
  for(let id of ['logout','tools','footer'])el(id).hidden=!on
- if(!on){current='';files=null;overview=null;resetReport();once=action=pending='';el('password').value='';el('password').focus()}
+ if(!on){el('menu').open=false;current='';files=null;overview=null;resetReport();once=action=pending='';el('password').value='';el('password').focus()}
 }
 function resetReport(){
  el('report-text').value=''
@@ -231,20 +247,76 @@ function drawOverview(mask){
  banner.classList.toggle('ok',code==='restored'||code==='rolled-back')
  const f=overview?.free
  el('space').textContent=Number.isFinite(f)&&f>=0?tr('Свободно на разделе копий — ','Free on the backup partition · ')+Math.floor(f/1048576)+tr(' МиБ',' MiB'):tr('Свободное место неизвестно','Free space unknown')
- const list=el('drives'), disks=overview?.drives
+ drawPorts(mask)
+ drawMenu()
+}
+function drawPorts(mask){
+ const list=el('drives'), disks=overview?.drives, links=overview?.links||[]
+ const hint=el('hint')
  list.replaceChildren()
- if(!disks?.length){
-  list.textContent=disks?tr('Система не обнаружила дисков SATA.','No SATA drives detected.'):tr('Список дисков недоступен.','Drive list unavailable.')
- }
- for(const d of disks||[]){
+ let unstable=false
+ for(const p of [0,1]){
+  const off=p===1&&mask==='1', d=disks?.find(x=>x.Port===p), link=links.find(x=>x.Port===p)
   const row=document.createElement('div'), label=document.createElement('strong'), size=document.createElement('span')
   row.className='copy'
-  label.textContent=tr('Порт ','Port ')+d.Port+' · '+(d.Model||tr('Модель неизвестна','Unknown model'))
-  const tb=d.Bytes>=1e12
-  size.textContent=d.Bytes?(d.Bytes/(tb?1e12:1e9)).toLocaleString(lang,{maximumFractionDigits:2})+(tb?tr(' ТБ',' TB'):tr(' ГБ',' GB')):tr('Объём неизвестен','Unknown capacity')
+  const state=off?tr('Отключён','Disabled'):!disks?tr('Нет данных о дисках','Drive data unavailable'):mask?tr('Доступен, диск не обнаружен','Available, no drive detected'):tr('Состояние неизвестно','Status unknown')
+  label.textContent=tr('Порт ','Port ')+p+' · '+(d?d.Model||tr('Диск подключён','Drive connected'):state)
+  if(d){
+   const tb=d.Bytes>=1e12
+   size.textContent=d.Bytes?(d.Bytes/(tb?1e12:1e9)).toLocaleString(lang,{maximumFractionDigits:2})+(tb?tr(' ТБ',' TB'):tr(' ГБ',' GB')):tr('Объём неизвестен','Unknown capacity')
+  }
   row.append(label,size);list.append(row)
+  if(off)continue
+  const lines=[]
+  if(d)lines.push(link?.Speed?Number(link.Speed).toLocaleString(lang)+tr(' Гбит/с',' Gbps'):tr('Скорость неизвестна','Speed unavailable'))
+  if(link?.Errors||link?.Reconnects){
+   unstable=true
+   lines.push(tr('Сообщений об ошибках ','Error messages ')+link.Errors,tr('Повторных подключений ','Reconnects ')+link.Reconnects)
+  }else if(d)lines.push(link?.Observed?tr('В журнале нет ошибок связи','No link errors in log'):tr('Нет данных об устойчивости связи','Link history unavailable'))
+  if(lines.length){
+   const sub=document.createElement('span');sub.className='sub';sub.textContent=lines.join(' · ');row.append(sub)
+  }
  }
+ const missing=[0,1].filter(p=>!disks?.some(d=>d.Port===p))
+ let note='',kind=''
+ if(overview?.check==='pending')note=''
+ else if(unstable){
+  kind='warn';note=tr('Связь прерывалась или обнаружены ошибки. Проверьте питание, контакты и переходную плату.','Link errors or reconnections detected. Check power, connectors and the SATA backplane.')
+ }else if(mask==='1'){
+  kind='bad'
+  const eligible=current==='A'&&info.ru.includes('profile=supported')&&info.ru.includes('раздел копий доступен')&&overview?.free>40*1048576
+  note=eligible?tr('Второй порт отключён. Если он работал раньше, нажмите «Исправить SATA» для проверки.','Second port disabled. If it worked before, select Repair SATA to run the checks.'):tr('Второй порт отключён. Проверьте техническую диагностику.','Second port disabled. Check technical diagnostics.')
+ }else if(mask==='3'&&disks&&missing.length){
+  kind='warn'
+  note=missing.length===1?tr('Если на порту '+missing[0]+' установлен диск, проверьте его подключение и питание.','If a drive is installed on port '+missing[0]+', check its connection and power.'):tr('Если диски установлены, проверьте их подключение и питание.','If drives are installed, check their connections and power.')
+ }else if(mask==='3')note=tr('Оба порта доступны. Исправление SATA не требуется.','Both ports available. No SATA repair needed.')
+ hint.textContent=note;hint.className=kind;hint.hidden=!note
 }
+function drawMenu(){
+ const mode=overview?.menu?.split(' ')[0], on=mode==='restore'||mode==='manual'
+ const state=el('menu-state'), actionButton=el('menu-action')
+ state.textContent=on?tr('Маркер включён','Marker set'):mode==='enable'?tr('Стандартное меню','Standard menu'):tr('Не подтверждено','Unverified')
+ state.classList.toggle('on',on)
+ actionButton.hidden=mode!=='restore'&&mode!=='enable'
+ actionButton.textContent=on?tr('Вернуть стандартное меню','Restore standard menu'):tr('Включить расширенное меню','Enable advanced menu')
+ const support=tr('Опытная функция только для Chatreey N100, плата HCN100-MI2 V0.3, BIOS от 08.05.2024.','Experimental. Only for Chatreey N100, HCN100-MI2 V0.3, BIOS dated May 8, 2024.')
+ const reason={
+  enable:tr('Исходное значение CMOS будет сохранено на флешке.','The original CMOS value will be saved to USB.'),
+  restore:tr('После перезагрузки проверьте Advanced → Crb Advanced / Crb Chipset.','After restarting, check Advanced → Crb Advanced / Crb Chipset.'),
+  manual:tr('Исходное значение не сохранено на этой флешке. Возврат недоступен.','Original value missing on this USB. Restore unavailable.'),
+  changed:tr('Значение изменилось. Запись недоступна.','Value changed. Write unavailable.'),
+  blocked:tr('Проверьте флешку и завершите проверку SATA.','Check USB storage and finish SATA verification.')
+ }
+ el('menu-note').textContent=support+' '+(reason[mode]||tr('Не удалось подтвердить совместимость платы или доступ к CMOS.','Board compatibility or CMOS access could not be verified.'))
+ el('setup').hidden=!overview?.setup||overview?.check==='pending'
+}
+el('menu-action').onclick=()=>{
+ const status=overview?.menu||'', mode=status.split(' ')[0]
+ if(!['enable','restore'].includes(mode))return
+ const question=tr('Я проверил маркировку Chatreey N100, HCN100-MI2 V0.3 и дату BIOS 08.05.2024. Другие программы не меняют CMOS. Изменить один байт CMOS? На другой плате это может нарушить загрузку.','I verified Chatreey N100, HCN100-MI2 V0.3 and BIOS date May 8, 2024. No other program is changing CMOS. Change one CMOS byte? A different board may fail to boot.')
+ if(window.confirm(el('menu-action').textContent+'\n\n'+question))send('menu-'+mode,'HCN100-MI2 V0.3 '+status)
+}
+el('setup').onclick=()=>{if(window.confirm(tr('Перезагрузить устройство для входа в BIOS?','Restart the device into BIOS setup?')))send('setup')}
 // Build a new report from known codes only. No raw diagnostics, drive names,
 // addresses, identity strings, paths, credentials or backup identifiers.
 function safeReport(){
@@ -256,6 +328,7 @@ function safeReport(){
  return ['N100 SATA Recovery '+version,'CPU '+(raw.includes('Intel N100 ·')?'Intel N100':'?'),
   'AHCI PI '+(mask?'0x0'+mask:'?'),'SATA '+(current||'?'),'SPI JEDEC '+chip+' · '+profile,
   tr('Порты с дисками ','Ports with drives ')+(ports?ports.join(', ')||'—':'?'),
+  ...(overview?.links||[]).filter(l=>[0,1].includes(l.Port)&&[l.Errors,l.Reconnects].every(n=>Number.isSafeInteger(n)&&n>=0)).map(l=>'SATA '+l.Port+' · '+(['1.5','3.0','6.0'].includes(l.Speed)?l.Speed+' Gbps':'—')+tr(' · ошибок ',' · errors ')+l.Errors+tr(' · подключений повторно ',' · reconnects ')+l.Reconnects),
   tr('Проверка после загрузки ','Boot check ')+(lang==='ru'?{
    restored:'второй порт восстановлен',missing:'второй порт недоступен','rolled-back':'откат проверен',pending:'ожидается',none:'нет записи',mismatch:'расхождение',unverified:'нет подтверждения',unknown:'нет данных'
   }[bootCode(mask)]:bootCode(mask))].join('\n')
@@ -458,10 +531,10 @@ async function send(op,body='',filename=''){
  }else if(op==='backup'&&r.ok&&verified&&!message.ru.includes('СТОП')){
   summary={ru:'Копия BIOS сохранена на флешке. Контрольная сумма SHA-256 проверена.',en:'BIOS saved to USB. SHA-256 checksum verified.'}
  }
- if(active&&!action&&(['backup','cancel','cycle'].includes(op)||op.startsWith('CONFIRM-')))await copies()
+ if(active&&!action&&(['backup','cancel','cycle','menu-enable','menu-restore'].includes(op)||op.startsWith('CONFIRM-')))await copies()
  if(done)session(true)
  show(message,summary)
- if(m||done||op==='backup'||message.ru.includes('СТОП'))el('result').scrollIntoView({block:'nearest'})
+ if(m||done||op.startsWith('menu-')||op==='setup'||op==='backup'||message.ru.includes('СТОП'))el('result').scrollIntoView({block:'nearest'})
  }catch{if(op==='resume')session(false);show({ru:'Связь потеряна. Не повторяйте операцию и не отключайте питание.',en:'Connection lost. Do not retry or turn off the device.'})}
  finally{endProgress();buttons(false)}
 }

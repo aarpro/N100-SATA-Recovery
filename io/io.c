@@ -21,6 +21,10 @@ void *nsr_spi_bar;
 // A successful hardware ID read does not require an entry in flashrom's table.
 static unsigned jedec;
 static bool chip_conflict;
+static char part[128];
+void nsr_part(const char *vendor, const char *name) {
+    if (vendor && name) snprintf(part,sizeof(part),"%s %s",vendor,name);
+}
 void nsr_rdid(unsigned vendor, unsigned model, int conflict) {
     jedec = (vendor << 16) | model;
     chip_conflict = conflict;
@@ -206,6 +210,7 @@ int main(int argc,char **argv) {
     if (identify) {
         const char *vendor=(jedec>>16)==0xef?"Winbond":
                            (jedec>>16)==0xc8?"GigaDevice":"SPI";
+        if (part[0]) printf("SPI model: %s\n",part);
         rc=printf("%s JEDEC=%06X 16 MiB check=%s profile=%s",vendor,jedec,
                   why?why:"SFDP",why?"read-only":"supported")>0 && fflush(stdout)==0 ? 0:21;
         goto end;

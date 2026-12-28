@@ -108,6 +108,28 @@ func TestChain(t *testing.T) {
 		expect(reply, "OK SHA256=")
 		check(bytes.Equal(read("chip"), expected), "unexpected bytes")
 	}
+	check(os.MkdirAll("rtc/cmos_nvram0",0700)==nil,"fake RTC")
+	cell := "rtc/cmos_nvram0/nvmem"
+	base := bytes.Repeat([]byte{0x37},114)
+	put(cell,base)
+	enable := []byte("HCN100-MI2 V0.3 "+menuStatus())
+	expect(menuCommand("menu-enable",nil),"не изменены")
+	expect(menuCommand("menu-enable",enable),"CMOS проверено")
+	targetMenu := bytes.Clone(base)
+	targetMenu[0x61]=0x5a
+	check(bytes.Equal(read(cell),targetMenu),"only one RTC byte")
+	expect(menuCommand("menu-enable",enable),"не изменены")
+	put("identity",[]byte("2"))
+	check(menuStatus()=="unsupported","foreign menu backup")
+	put("identity",[]byte("1"))
+	restart("return", "1")
+	expect(menuCommand("menu-restore",[]byte("HCN100-MI2 V0.3 "+menuStatus())),"CMOS проверено")
+	check(bytes.Equal(read(cell),base),"RTC rollback")
+	put("usb/menu.cm01",[]byte("tamper"))
+	check(menuStatus()=="unsupported","invalid CMOS backup")
+	os.Remove("usb/menu.cm01")
+	restart("one", "1")
+	t.Log("RTC simulated single-byte write, stale command, foreign USB, restore and corruption: PASS")
 	put("board", []byte("Default string"))
 	pci := func(name, id string) {
 		d := "pci/" + name
