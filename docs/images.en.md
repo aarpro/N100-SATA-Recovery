@@ -12,6 +12,12 @@ On our **Chatreey N100 with an HCN100-MI2 V0.3 motherboard**, HSIO lane 11 was a
 
 The tool checks for an Intel N100 processor, exactly one matching AHCI controller (`8086:54d3`) and exactly one matching SPI controller (`8086:54a4`). It also checks the device ID and the bootable USB drive. The BIOS date and the board model reported by DMI alone cannot establish compatibility.
 
+## SPI flash compatibility
+
+Starting with `0.6.0-beta.3`, the tool checks the flash chip's SFDP table instead of requiring a particular manufacturer or model. The N100 controller and the chip must agree on a single 16 MiB device with 4 KiB sector erase and support for 64-byte writes. A compatible chip can pass even if it is missing from the flashrom database.
+
+If SFDP is unavailable, inconsistent or incompatible, you can still save the current BIOS when reading works. The diagnostics show the JEDEC ID and the reason for the restriction. `check=SFDP profile=supported` confirms chip compatibility only. The firmware and write permissions are checked separately.
+
 ## Firmware descriptor
 
 The four factory images we examined for the N100 have identical first 4,096 bytes. The full images differ. **Never flash one board with another board’s firmware.** This profile does not cover the Intel N150.

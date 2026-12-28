@@ -23,9 +23,9 @@ for m in xhci-pci ehci-pci usb-storage uas sd_mod hid-generic usbhid vfat nls_cp
 echo 1 >/proc/sys/net/ipv6/conf/all/disable_ipv6
 echo 1 >/proc/sys/net/ipv6/conf/default/disable_ipv6
 ip link set lo up
-echo "N100 SATA Recovery 0.6.0-beta.2"
+echo "N100 SATA Recovery 0.6.0-beta.3"
 # Сначала вывести текст на сам монитор, чтобы fbcon успел принять консоль.
-printf '\033%%G\033[2J\033[H\n  N100 SATA Recovery 0.6.0-beta.2\n' >/dev/tty1
+printf '\033%%G\033[2J\033[H\n  N100 SATA Recovery 0.6.0-beta.3\n' >/dev/tty1
 font() {
   setfont -C /dev/tty1 /font.psf || echo 'tty1: setfont failed' >&2
   printf '\033%%G' >/dev/tty1

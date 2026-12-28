@@ -13,23 +13,36 @@ def run(case,rc,counts,op="descriptor-live"):
     p=subprocess.run([sys.argv[1],op,case],input=raw+target,stderr=subprocess.PIPE,timeout=30)
     print(case,p.returncode,p.stderr[-160:])
     assert p.returncode==rc and counts in p.stderr and b"BCR restored=" in p.stderr
+refused = {
+    "no-sfdp":"sfdp-header", "many":"sfdp-header", "sfdp-error":"sfdp-read",
+    "short":"sfdp-table", "pointer":"sfdp-table", "overlap":"sfdp-table",
+    "map":"sector-map", "density":"density", "four-byte":"addressing",
+    "one-byte":"page", "small-page":"page", "wsr":"status-write",
+    "erase-size":"erase", "opcode":"erase", "conflict":"erase-conflict",
+    "erase-type":"erase-type", "unstable":"sfdp-read", "id-change":"jedec",
+    "bad-vscc":"controller", "busy":"status", "bp":"status",
+    "db-conflict":"chip-conflict",
+}
 def check_reads():
     with tempfile.TemporaryDirectory() as d:
         with open(os.path.join(d, "mock.bin"), "wb") as f:
             f.write(raw)
         for case,info in [
-            ("on", b"Winbond JEDEC=EF6018 16 MiB profile=supported"),
-            ("gd-read", b"GigaDevice JEDEC=C86018 16 MiB profile=supported"),
-            ("other", b"SPI JEDEC=AB6018 16 MiB profile=read-only"),
-            ("wrong-model", b"GigaDevice JEDEC=C84018 16 MiB profile=read-only"),
+            ("on", b"Winbond JEDEC=EF6018 16 MiB check=SFDP profile=supported"),
+            ("gd-read", b"GigaDevice JEDEC=C86018 16 MiB check=SFDP profile=supported"),
+            ("other", b"SPI JEDEC=AB6018 16 MiB check=SFDP profile=supported"),
+            ("other-gd", b"GigaDevice JEDEC=C84018 16 MiB check=SFDP profile=supported"),
             ("rdid-error", None), ("blank", None), ("id", None),
+            *((case, (f"Winbond JEDEC={'EF4017' if case=='db-conflict' else 'EF6018'} "
+                      f"16 MiB check={reason} profile=read-only").encode())
+              for case, reason in refused.items()),
         ]:
             for op in ("identify", "read"):
                 p=subprocess.run([os.path.abspath(sys.argv[1]),op,case],cwd=d,
                                  input=b"",capture_output=True,timeout=30)
                 assert p.returncode==(0 if info else 19), (case,op,p.returncode,p.stderr[-200:])
                 expected=(info if op=="identify" else raw) if info else b""
-                assert p.stdout==expected, (case,op,len(p.stdout))
+                assert p.stdout==expected, (case,op,len(p.stdout),p.stdout[:96],p.stderr[-200:])
                 assert b"erase=0 program=0" in p.stderr and b"BCR restored=" in p.stderr
             print("identify + read",case,info,"PASS")
 check_reads()
@@ -40,7 +53,9 @@ for a,b in [([0,7,19],[3,12,31]),([3,12,31],[0,7,19])]:
         target[i]=y
     run("ok",0,b"erase=1 program=64")
     run("gd",0,b"erase=1 program=64")
-    for mode in ("other", "wrong-model"):
+    for mode in ("unknown", "manual", "other-gd"):
+        run(mode,0,b"erase=1 program=64")
+    for mode in (*refused, "late-change"):
         run(mode,28,b"erase=0 program=0")
     for mode in ("blank", "rdid-error"):
         run(mode,19,b"erase=0 program=0")

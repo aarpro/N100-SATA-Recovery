@@ -252,8 +252,8 @@ def scenario(root, boot, descriptor, old):
             client.close()
             return body
 
-        require(b"0.6.0-beta.2" in request("status"), "Live")
-        require(b"0.6.0-beta.2" in request("status", host="10.0.2.15:3333"), "IPv4")
+        require(b"0.6.0-beta.3" in request("status"), "Live")
+        require(b"0.6.0-beta.3" in request("status", host="10.0.2.15:3333"), "IPv4")
         require(b'id="signin"' in request("", host="10.0.2.15:3333"), "IPv4 login form")
         request("status", expected=403, host="10.0.2.15:4333")
         request("progress", expected=204)

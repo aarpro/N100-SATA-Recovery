@@ -21,7 +21,7 @@ download pciutils.tar.gz a03c88a0aab709b1697ca1753766f443e78297f84c7bcd80a82c142
 mkdir "$work"/{fr,pci,headers}
 tar -xzf "$src/flashrom.tar.gz" -C "$work/fr" --strip-components=1
 tar -xzf "$src/pciutils.tar.gz" -C "$work/pci" --strip-components=1
-cp io/{prepare.py,io.c,mock.c} scripts/{build-io.sh,check-hwseq.py} "$src/"
+cp io/{prepare.py,io.c,sfdp.h,mock.c} scripts/{build-io.sh,check-hwseq.py} "$src/"
 cp "$work/fr/COPYING" "$src/COPYING-flashrom"
 cp "$work/pci/COPYING" "$src/COPYING-pciutils"
 cp "${MUSL_COPYRIGHT:-/usr/share/doc/musl/copyright}" "$src/COPYING-musl"

@@ -180,13 +180,18 @@ pub(super) fn store() -> Res<(String, String)> {
     }
     Ok((hex(&check.stdout), boot()?))
 }
-// PI is an observation, never a substitute for board or device identity.
 fn identify(spi: &str) -> Res<bool> {
     let report = String::from_utf8(call("identify", spi, Path::new("/"), None)?)?;
     println!("SPI · {report}");
-    let supported = report.ends_with(" profile=supported");
+    let supported = report.ends_with(" check=SFDP profile=supported");
     if !supported {
-        println!("Запись для этой микросхемы SPI не поддерживается.");
+        let reason = report.split_whitespace().find_map(|s| s.strip_prefix("check="));
+        println!("{}", match reason {
+            Some("status" | "status-write") => "Микросхема занята или требуется проверка защиты записи.",
+            Some("controller") => "Параметры контроллера SPI не соответствуют микросхеме.",
+            Some("jedec" | "chip-conflict") => "Не удалось подтвердить параметры микросхемы SPI.",
+            _ => "По таблице SFDP не удалось подтвердить совместимость для записи.",
+        });
     }
     Ok(supported)
 }

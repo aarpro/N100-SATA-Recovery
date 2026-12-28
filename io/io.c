@@ -12,6 +12,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <libflashrom.h>
+#include "sfdp.h"
 
 #define FULL (1u<<24)
 #define SECTOR 4096u
@@ -19,19 +20,17 @@ void *nsr_spi_bar;
 // Called by the pinned flashrom HWSEQ probe. A helper serves one request.
 // A successful hardware ID read does not require an entry in flashrom's table.
 static unsigned jedec;
-static bool write_profile;
-void nsr_rdid(unsigned vendor, unsigned model) {
+static bool chip_conflict;
+void nsr_rdid(unsigned vendor, unsigned model, int conflict) {
     jedec = (vendor << 16) | model;
+    chip_conflict = conflict;
 }
-int nsr_geometry(unsigned size, unsigned second, unsigned only4k,
-                 unsigned vendor, unsigned model) {
-    write_profile = false;
-    if (second || size != FULL || !only4k || !jedec || jedec == 0xffffff)
-        return 0;
-    // For writes require agreement between raw RDID and the recognized part.
-    write_profile = (jedec == 0xef6018 || jedec == 0xc86018)
-        && vendor == (jedec >> 16) && model == (jedec & 0xffff);
-    return 1;
+int nsr_geometry(unsigned size, unsigned second, unsigned only4k) {
+    return !second && size == FULL && only4k && jedec && jedec != 0xffffff;
+}
+static const char *profile(const struct flashrom_flashctx *chip) {
+    uint32_t vscc = ((volatile uint32_t *)nsr_spi_bar)[0xc4/4];
+    return check_profile(chip,jedec,vscc,chip_conflict);
 }
 static bool armed, erased;
 static unsigned next;
@@ -195,15 +194,17 @@ int main(int argc,char **argv) {
          dummy?"emulate=W25Q128FV,image=dummy.bin":"ich_spi_mode=hwseq")) return 18;
     int rc=19;
     if(flashrom_flash_probe(&chip,p,NULL) || flashrom_flash_getsize(chip)!=FULL)goto end;
+    // Neither the flashrom part database nor SFDP is needed to save a backup.
+    const char *why = !dummy && (identify || writing) ? profile(chip) : NULL;
     if (identify) {
         const char *vendor=(jedec>>16)==0xef?"Winbond":
                            (jedec>>16)==0xc8?"GigaDevice":"SPI";
-        rc=printf("%s JEDEC=%06X 16 MiB profile=%s",vendor,jedec,
-                  write_profile?"supported":"read-only")>0 && fflush(stdout)==0 ? 0:21;
+        rc=printf("%s JEDEC=%06X 16 MiB check=%s profile=%s",vendor,jedec,
+                  why?why:"SFDP",why?"read-only":"supported")>0 && fflush(stdout)==0 ? 0:21;
         goto end;
     }
     // Check again in the process that would actually request BIOSWE.
-    if (!dummy && writing && !write_profile) {rc=28;goto end;}
+    if (why) {rc=28;goto end;}
     flashrom_flag_set(chip,FLASHROM_FLAG_VERIFY_AFTER_WRITE,true);
     flashrom_flag_set(chip,FLASHROM_FLAG_VERIFY_WHOLE_CHIP,true);
     flashrom_flag_set(chip,FLASHROM_FLAG_SKIP_UNREADABLE_REGIONS,false);
@@ -220,6 +221,7 @@ int main(int argc,char **argv) {
     if(!dummy){
         volatile uint8_t *again=mapbar(argv[2],false,true,false);
         if(!again || !permissions(again,true) || !permissions(nsr_spi_bar,true))goto end;
+        if (profile(chip)) {rc=28;goto end;}
     }
     rc=26;
     if (!dummy && !begin_write(request)) {

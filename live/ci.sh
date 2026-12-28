@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 out="$PWD/target/review/live"
 mkdir -p "$out"
-img=N100-SATA-Recovery-0.6.0-beta.2.img
+img=N100-SATA-Recovery-0.6.0-beta.3.img
 export NSR_FAT_PROBE="$work/fat-probe"
 python3 live/tests/chain.py | tee "$work/chain.txt"
 curl -fsSL --retry 3 -o "$work/base.iso" https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-standard-3.22.8-x86_64.iso

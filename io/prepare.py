@@ -45,13 +45,35 @@ s = edit(s,"msg_perr(\"Timed out waiting for RDID to complete.\\n\");","return;"
 # Keep the raw RDID even if this flashrom version has no matching part.
 # Never infer a chip from stale data after a failed RDID transaction.
 lookup = "const struct flashchip *entry = flash_id_to_entry(mfg_id, model_id);"
-s = edit(s, lookup, """extern void nsr_rdid(unsigned, unsigned);
-    nsr_rdid(mfg_id, model_id);
-    """ + lookup)
+s = edit(s, lookup, lookup + """
+    // A missing entry is fine. Never disregard known conflicting geometry
+    // or a device explicitly marked as unsuitable for writing or erasing.
+    extern void nsr_rdid(unsigned, unsigned, int);
+    nsr_rdid(mfg_id, model_id, entry && (
+        entry->total_size != 16384 || entry->page_size < 64 ||
+        (entry->feature_bits & (FEATURE_NO_ERASE | FEATURE_ERASED_ZERO)) ||
+        entry->tested.erase == BAD || entry->tested.erase == NA ||
+        entry->tested.write == BAD || entry->tested.write == NA));""")
+s = edit(s, "static int ich_hwseq_probe(struct flashctx *flash)", """
+int nsr_hw_read(const struct flashctx *flash, unsigned cycle, unsigned addr,
+                uint8_t *out, unsigned len)
+{
+    const struct hwseq_data *hw = get_hwseq_data_from_context(flash);
+    if (!((cycle == 5 && len && len <= 64 && addr <= 4096-len) ||
+          (cycle == 6 && len == 3 && addr == 1) ||
+          (cycle == 8 && len == 1 && addr == 1)))
+        return -1;
+    if (ich_exec_sync_hwseq_xfer(flash, HSFC_FCYCLE_MASK(cycle), addr, len,
+                                 ich_generation, hw->addr_mask))
+        return -1;
+    ich_read_data(out, len, ICH9_REG_FDATA0);
+    return 0;
+}
+
+static int ich_hwseq_probe(struct flashctx *flash)""")
 s = edit(s,"ich_hwseq_get_flash_id(flash, ich_generation);","""ich_hwseq_get_flash_id(flash, ich_generation);
-    extern int nsr_geometry(unsigned, unsigned, unsigned, unsigned, unsigned);
-    if (!nsr_geometry(total_size, hwseq_data->size_comp1, hwseq_data->only_4k,
-                      flash->chip->manufacture_id, flash->chip->model_id))
+    extern int nsr_geometry(unsigned, unsigned, unsigned);
+    if (!nsr_geometry(total_size, hwseq_data->size_comp1, hwseq_data->only_4k))
         return 0;""")
 s = edit(s,".write_register\t= ich_hwseq_write_status,", ".write_register = NULL,")
 s = edit(s,"erase_block = ich_hwseq_get_erase_block_size(addr,", """extern int nsr_erase(unsigned, unsigned);
@@ -62,6 +84,8 @@ s = s[:k] + """
     extern int nsr_program(unsigned, unsigned);
     if (!nsr_program(addr,len)) return -1;
 """ + s[k:]
+s = s[:k] + edit(s[k:], "block_len = min(block_len, 256 - (addr & 0xFF));",
+                 "block_len = min(block_len, 64 - (addr & 0x3F));")
 p.write_text(s)
 
 for filename in ("ichspi.c", "internal.c", "flashrom.c"):
