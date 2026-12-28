@@ -4,6 +4,8 @@
 
 A bootable USB tool for diagnosing and restoring a missing second SATA port on Intel N100 PCs and NAS devices, including the AOOSTAR R1, Topton N1, KingNovy R1 and Chatreey N100. This project will remain in beta.
 
+> **Don’t rush to buy a replacement SATA backplane.** If both ports used to work and the AHCI controller now reports only one (`0x01`), check the firmware settings first. Our backplane was fine. We restored the second port by correcting the firmware settings alone.
+
 <p align="center">
   <img src="docs/n100-sata.webp" width="360" alt="Intel N100 device with the lid removed and both SATA drive bays open">
 </p>
