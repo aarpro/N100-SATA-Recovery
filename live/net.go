@@ -70,6 +70,13 @@ func listCopies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer gate.Unlock()
+	if task == nil && r.URL.Path == "/overview" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		json.NewEncoder(w).Encode(map[string]any{
+			"drives": sataDrives("/sys"), "free": freeBytes(), "check": bootResult,
+		})
+		return
+	}
 	if task != nil || !ready() {
 		http.Error(w, "Unavailable", 409)
 		return
@@ -150,7 +157,7 @@ func panel(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			w.WriteHeader(http.StatusNoContent)
-		case "/copies":
+		case "/copies", "/overview":
 			listCopies(w, r)
 		case "/status":
 			reply(200, operation("", "status", nil))

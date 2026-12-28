@@ -37,11 +37,11 @@ def check_reads():
                       f"16 MiB check={reason} profile=read-only").encode())
               for case, reason in refused.items()),
         ]:
-            for op in ("identify", "read"):
+            for op in ("identify", "read", "read-sector"):
                 p=subprocess.run([os.path.abspath(sys.argv[1]),op,case],cwd=d,
                                  input=b"",capture_output=True,timeout=30)
                 assert p.returncode==(0 if info else 19), (case,op,p.returncode,p.stderr[-200:])
-                expected=(info if op=="identify" else raw) if info else b""
+                expected=(info if op=="identify" else raw[:4096] if op=="read-sector" else raw) if info else b""
                 assert p.stdout==expected, (case,op,len(p.stdout),p.stdout[:96],p.stderr[-200:])
                 assert b"erase=0 program=0" in p.stderr and b"BCR restored=" in p.stderr
             print("identify + read",case,info,"PASS")

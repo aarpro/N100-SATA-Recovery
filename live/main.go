@@ -33,6 +33,22 @@ var gate sync.Mutex
 
 // Only this boot's verified SPI observations. Never infer A/B from PI or old files.
 var verifiedBIOS atomic.Value
+var bootResult string // read or changed under gate once the server starts
+
+func checkBoot() {
+	verifiedBIOS.Store("")
+	bootResult = "unverified"
+	out, err := exec.Command("/bin/n100-live", "boot-state").Output()
+	f := strings.Fields(string(out))
+	if err != nil || len(f) != 2 || (f[0] != "A" && f[0] != "B") {
+		return
+	}
+	verifiedBIOS.Store(f[0])
+	switch f[1] {
+	case "restored", "missing", "rolled-back", "pending", "none", "mismatch":
+		bootResult = f[1]
+	}
+}
 
 func biosState() string {
 	state, _ := verifiedBIOS.Load().(string)
@@ -191,7 +207,7 @@ func status() string {
 			store += " · " + n + ".nsr (проверка при выгрузке)"
 		}
 	}
-	return title + " • " + addr + "\n" + sshStatus + "\n" + store + "\n" + ports + string(profile) + "Меню BIOS · запись заблокирована, ядро 6.12.115 не допущено."
+	return title + " • " + addr + "\n" + sshStatus + "\n" + store + "\n" + ports + string(profile)
 }
 // Один временный ключ сервера на весь запуск. Проверку пароля
 // выполняет Dropbear. Закрытый ключ не покидает оперативную память.
@@ -356,6 +372,7 @@ func operation(owner, op string, data []byte) string {
 		setProgress(owner, "recheck")
 		defer setProgress("", "")
 		word := task.word
+		bootResult = "unverified"
 		verifiedBIOS.Store("")
 		fmt.Fprintln(task.pipe, word)
 		task.pipe.Close()
@@ -366,6 +383,7 @@ func operation(owner, op string, data []byte) string {
 			failed = true
 			return string(out) + "\nСТОП. Не выключайте и не повторяйте запись."
 		}
+		bootResult = "pending"
 		if strings.HasSuffix(word, "-RESTORE-A") {
 			verifiedBIOS.Store("A")
 		} else if strings.HasSuffix(word, "-FIX-B") {
@@ -373,17 +391,21 @@ func operation(owner, op string, data []byte) string {
 		}
 		return string(out)
 	}
-	if op == "poweroff" && owner != "" {
+	if (op == "poweroff" || op == "reboot") && owner != "" {
+		cmd, msg := syscall.LINUX_REBOOT_CMD_POWER_OFF, "Выключение. Уберите флешку только после остановки."
+		if op == "reboot" {
+			cmd, msg = syscall.LINUX_REBOOT_CMD_RESTART, "Перезагрузка устройства."
+		}
 		if dev != "" && syscall.Unmount(volume, 0) != nil {
-			return "USB занят, выключение отменено"
+			return "USB занят, действие отменено"
 		}
 		stop = true
 		go func() {
 			time.Sleep(3 * time.Second)
 			syscall.Sync()
-			syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF)
+			syscall.Reboot(cmd)
 		}()
-		return "Выключение. Уберите флешку только после остановки."
+		return msg
 	}
 	if op == "status" {
 		return status()
@@ -537,6 +559,7 @@ func main() {
 			panic("dev")
 		}
 	}
+	checkBoot()
 	l, e := net.Listen("unix", "/run/live.sock")
 	if e != nil {
 		panic(e)

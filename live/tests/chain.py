@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as tmp:
                RUSTFLAGS="-Awarnings", CGO_ENABLED="0")
     subprocess.run(["cargo","build","--release","--locked","--example","n100-live"],env=env,cwd=d,check=True)
     shutil.copy(d/"target/release/examples/n100-live", d/"mock")
-    for name in ["main.go","net.go","storage.go","screen.go","english.go","panel.html"]:
+    for name in ["main.go","net.go","storage.go","screen.go","english.go","overview.go","panel.html"]:
         s = (Path("live")/name).read_text().replace('/bin/n100-live','./mock').replace('/backup','usb')
         if name=="net.go" and synthetic:
             for key, data in (("A", fd), ("B", target)):
@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (d/name).write_text(s)
     (d/"A").write_bytes(fd)
     shutil.copy("live/tests/chain.go.in",d/"chain_test.go")
-    subprocess.run(["go","test","-v","-timeout=480s","main.go","net.go","storage.go","screen.go","english.go","chain_test.go"],
+    subprocess.run(["go","test","-v","-timeout=480s","main.go","net.go","storage.go","screen.go","english.go","overview.go","chain_test.go"],
                    cwd=d,env=env,check=True)
     # Build a separate, static probe for QEMU only. Never copy it into the image.
     if synthetic and os.getenv("NSR_FAT_PROBE"):

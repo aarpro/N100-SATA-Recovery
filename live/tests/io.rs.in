@@ -6,6 +6,7 @@
         "identify"=>Ok(b"GigaDevice JEDEC=C86018 16 MiB check=SFDP profile=supported".to_vec()),
         "pi"=>Ok(fs::read("ports")?),
         "status"=>Ok(b"BCR=88 control_ok=0 enable_on_write=1 descriptor=1 read=1".to_vec()),
+        "read-sector"=>Ok(fs::read("chip")?[..SIZE].to_vec()),
         "read"=>Ok(fs::read("chip")?),
         "descriptor"=>{
             let (before,target)=input.ok_or("missing data")?;

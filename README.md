@@ -31,6 +31,8 @@ If the controller already reports both ports but a drive disappears, check the d
 3. Sign in as `root` with the password `recovery`. Use an isolated network. The panel uses unencrypted HTTP, and SSH starts automatically on port 22 with the same password.
 4. If the second port has disappeared and the panel shows `0x01`, select **Repair SATA**. You can cancel before confirming the write. Once the tool verifies the write, shut down the device, disconnect power for one minute and boot from USB again. Check for `0x03` and verify that the system detects both drives.
 
+After you boot from the same USB drive, the panel checks the firmware (A or B) and confirms whether the second port is back. It lists each SATA drive by port, model and capacity. **Copy report** copies a summary for GitHub or a forum without network addresses, credentials or drive identifiers.
+
 **A** is the original configuration. **B** enables the second SATA port. **Roll back SATA** restores A. The second port may disappear again after a rollback.
 
 Before writing, the tool reads the firmware twice, compares the results and verifies a full backup. You can download `.nsr` backups from the panel or copy them from the second USB partition (FAT32). To back up the firmware without applying a fix, select **Save current BIOS**.

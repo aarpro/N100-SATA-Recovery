@@ -157,6 +157,12 @@ static bool permissions(volatile uint8_t *bar,bool writing) {
     }
     return true;
 }
+static bool descriptor_only(struct flashrom_flashctx *chip, struct flashrom_layout **layout) {
+    if(flashrom_layout_new(layout)||flashrom_layout_add_region(*layout,0,4095,"descriptor")||
+       flashrom_layout_include_region(*layout,"descriptor"))return false;
+    flashrom_layout_set(chip,*layout);
+    return true;
+}
 int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"selftest"))return guard_test()?0:1;
     if(argc==3 && !strcmp(argv[1],"pi")){
@@ -178,7 +184,8 @@ int main(int argc,char **argv) {
     const bool request=!strcmp(argv[1],"descriptor-live");
     const bool writing=request || !strcmp(argv[1],"descriptor");
     const bool identify=!dummy && !strcmp(argv[1],"identify");
-    if(!writing && !identify && strcmp(argv[1],"read"))return 13;
+    const bool sector=!dummy && !strcmp(argv[1],"read-sector");
+    if(!writing && !identify && !sector && strcmp(argv[1],"read"))return 13;
     if (writing && (fread(expected,1,FULL,stdin)!=FULL || fread(target,1,SECTOR,stdin)!=SECTOR)) return 14;
     if(fgetc(stdin)!=EOF || ferror(stdin))return 14;
     struct flashrom_programmer *p=NULL;
@@ -209,15 +216,14 @@ int main(int argc,char **argv) {
     flashrom_flag_set(chip,FLASHROM_FLAG_VERIFY_WHOLE_CHIP,true);
     flashrom_flag_set(chip,FLASHROM_FLAG_SKIP_UNREADABLE_REGIONS,false);
     flashrom_flag_set(chip,FLASHROM_FLAG_SKIP_UNWRITABLE_REGIONS,false);
+    if (sector && !descriptor_only(chip,&layout)) {rc=23;goto end;}
     rc=20;
     if(flashrom_image_read(chip,live,FULL))goto end;
-    if(!writing){rc=fwrite(live,1,FULL,stdout)==FULL && fflush(stdout)==0 ? 0:21;goto end;}
+    if(!writing){size_t n=sector?SECTOR:FULL;rc=fwrite(live,1,n,stdout)==n && fflush(stdout)==0 ? 0:21;goto end;}
     rc=22;
     if(memcmp(expected,live,FULL)||!valid_transition())goto end;
     rc=23;
-    if(flashrom_layout_new(&layout)||flashrom_layout_add_region(layout,0,4095,"descriptor")||
-       flashrom_layout_include_region(layout,"descriptor"))goto end;
-    flashrom_layout_set(chip,layout);
+    if(!descriptor_only(chip,&layout))goto end;
     if(!dummy){
         volatile uint8_t *again=mapbar(argv[2],false,true,false);
         if(!again || !permissions(again,true) || !permissions(nsr_spi_bar,true))goto end;

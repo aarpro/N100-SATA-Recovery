@@ -14,7 +14,7 @@ mkdir -p "$r"
 (cd target/review/io && sha256sum -c SHA256SUMS >/dev/null)
 export NSR_IO_HASH=$(sha256sum target/review/io/nsr-io|cut -d' ' -f1)
 CARGO_TARGET_DIR=target/live cargo build --release --locked --example n100-live --target x86_64-unknown-linux-musl
-CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$d/live" live/main.go live/net.go live/storage.go live/screen.go live/english.go
+CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$d/live" live/main.go live/net.go live/storage.go live/screen.go live/english.go live/overview.go
 cd "$d"
 bsdtar xf "$iso" boot
 chmod -R u+rwX boot

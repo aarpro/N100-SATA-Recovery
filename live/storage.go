@@ -123,14 +123,20 @@ func mountStore() string {
 	}
 	dev = d
 	if !ready() {
-		dev = ""
 		return "Недостаточно места или раздел подменён"
 	}
 	return "USB Live · FAT32 · раздел копий доступен"
 }
-func ready() bool {
+func freeBytes() int64 {
 	var st syscall.Statfs_t
-	return dev != "" && dev == source() && marker() && strings.Contains(text("/proc/mounts"), dev+" /backup vfat rw,") && syscall.Statfs(volume, &st) == nil && st.Bavail*uint64(st.Bsize) > 40<<20
+	if dev == "" || dev != source() || !marker() || !strings.Contains(text("/proc/mounts"), dev+" /backup vfat rw,") || syscall.Statfs(volume, &st) != nil {
+		return -1
+	}
+	return int64(st.Bavail) * st.Bsize
+}
+
+func ready() bool {
+	return freeBytes() > 40<<20
 }
 func persist(path string, b []byte) error {
 	if !ready() {

@@ -164,7 +164,7 @@ pub(super) fn run(args: &[String]) -> Res<()> {
         [op, d, f] if matches!(op.as_str(), "fd-simulate" | "fd-simulate-a") => {
             simulate(Path::new(d), f, op.trim_start_matches("fd-"), true)
         }
-        [op] if matches!(op.as_str(), "diagnose" | "fix" | "restore" | "backup") => physical(op),
+        [op] if matches!(op.as_str(), "boot-state" | "diagnose" | "fix" | "restore" | "backup") => physical(op),
         _ => Err("Live: команда недоступна".into()),
     }
 }
@@ -232,30 +232,12 @@ fn diagnose() -> Res<()> {
     Ok(())
 }
 
-fn physical(op: &str) -> Res<()> {
-    let lock = File::open("/run")?;
-    lock.try_lock()?;
-    if op == "diagnose" {
-        return diagnose();
-    }
-    require_cpu()?;
-    let spi = pci("0x54a4")?;
-    let ahci = pci("0x54d3")?;
+fn live_session(spi: String, ahci: String, ports: u32) -> Res<Session> {
     let device = id()?;
-    let ports = if op == "backup" {
-        BACKUP_ONLY
-    } else {
-        match pi(&ahci)? {
-            v @ (1 | 3) => v,
-            _ => return Err("PI вне профиля".into()),
-        }
-    };
-    let flags = String::from_utf8(call("status", &spi, Path::new("/"), None)?)?;
-    println!("Intel N100 · {flags}");
     let dir = PathBuf::from("/backup");
     let mount = store()?;
     let m = dir.metadata()?;
-    let mut s = Session {
+    Ok(Session {
         model: None,
         dir,
         ctx: Context {
@@ -269,7 +251,73 @@ fn physical(op: &str) -> Res<()> {
         boot: boot()?,
         dev: m.dev(),
         ino: m.ino(),
+    })
+}
+
+// Run once before serving requests. No backup, journal entry or write command.
+// A missing USB history or port mask never determines the descriptor state.
+fn boot_state(spi: String, ahci: String) -> Res<()> {
+    let read = || call("read-sector", &spi, Path::new("/"), None);
+    let first = read()?;
+    if first.len() != SIZE || first != read()? {
+        return Err("SPI read mismatch".into());
+    }
+    let state = match inspect(&first) {
+        Ok(State::Corrected) => "B",
+        Ok(State::Original) => "A",
+        _ => "?",
     };
+    let check = || -> Res<&'static str> {
+        let s = live_session(spi, ahci, BACKUP_ONLY)?;
+        let route = history::scan(&s, None, false)?;
+        let Some(last) = route.previous else { return Ok("none") };
+        if route.last_boot.as_deref() == Some(&s.boot) {
+            return Ok("pending");
+        }
+        let rollback = last.starts_with("restore-");
+        if state != if rollback { "A" } else { "B" } {
+            return Ok("mismatch");
+        }
+        // Verify hardware observation against the driver's record for this boot.
+        require_ahci(&s.ahci)?;
+        let mask = pi(&s.ahci)?;
+        if driver_mask(&kernel_log()?, &s.ahci) != Some(mask) {
+            return Ok("unverified");
+        }
+        Ok(match (rollback, mask) {
+            (false, 3) => "restored",
+            (false, 1) => "missing",
+            (true, 1) => "rolled-back",
+            _ => "mismatch",
+        })
+    };
+    println!("{state} {}", check().unwrap_or("unverified"));
+    Ok(())
+}
+
+fn physical(op: &str) -> Res<()> {
+    let lock = File::open("/run")?;
+    lock.try_lock()?;
+    if op == "diagnose" {
+        return diagnose();
+    }
+    require_cpu()?;
+    let spi = pci("0x54a4")?;
+    let ahci = pci("0x54d3")?;
+    if op == "boot-state" {
+        return boot_state(spi, ahci);
+    }
+    let ports = if op == "backup" {
+        BACKUP_ONLY
+    } else {
+        match pi(&ahci)? {
+            v @ (1 | 3) => v,
+            _ => return Err("PI вне профиля".into()),
+        }
+    };
+    let flags = String::from_utf8(call("status", &spi, Path::new("/"), None)?)?;
+    println!("Intel N100 · {flags}");
+    let mut s = live_session(spi, ahci, ports)?;
     if !flags.split_whitespace().any(|v| v == "read=1") {
         return Err("SPI read blocked".into());
     }

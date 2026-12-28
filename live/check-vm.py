@@ -113,6 +113,9 @@ def check_actions(browser, html):
         op = route.request.url.rsplit("/", 1)[-1]
         if op == "":
             return route.fulfill(content_type="text/html; charset=utf-8", body=html)
+        if op == "overview":
+            return route.fulfill(json=dict(drives=[dict(Port=1, Model="Private <sample>", Bytes=10**13)],
+                                           free=178*1024**2, check="restored"))
         if op == "copies":
             return route.fulfill(json=[dict(role="backup", state="B", file="backup.nsr")])
         if route.request.method == "POST":
@@ -138,6 +141,11 @@ def check_actions(browser, html):
     page.wait_for_selector("#ssh-login")
     require(page.inner_text("#ssh-password") == "recovery", "SSH password on resume")
     check_state("")  # A visible SATA mask and an old backup do not identify the current BIOS.
+    require(page.is_hidden("#bios-panel") and page.is_visible("#restart"), "device controls")
+    require("восстановлен" not in page.inner_text("#boot-check"), "success without descriptor")
+    require("Порт 1" in page.inner_text("#drives") and "10 ТБ" in page.inner_text("#drives")
+            and "<sample>" in page.inner_text("#drives"), "port, model and capacity")
+    require("178 МиБ" in page.inner_text("#space"), "free space")
     page.click("#backup")
     page.wait_for_selector("#progress")
     page.locator("#stage").filter(has_text="Чтение BIOS").wait_for()
@@ -148,6 +156,17 @@ def check_actions(browser, html):
     page.wait_for_selector("#progress", state="hidden")
     check_state("B")
     require("backup.nsr" in page.inner_text("#files"), "named USB backup")
+    require("восстановлен" in page.inner_text("#boot-check"), "verified boot result")
+    page.evaluate("document.execCommand = () => false")
+    page.click("#report")
+    page.wait_for_selector("#report-text")
+    report = page.input_value("#report-text")
+    require("AHCI PI 0x03" in report and "SATA B" in report and
+            not any(x in report for x in ("192.0.2.1", "root", "recovery", "Private", "backup.nsr", "SHA256")),
+            "safe report fallback")
+    page.evaluate("document.execCommand = cmd => cmd === 'copy'")
+    page.click("#report")
+    require(page.is_hidden("#report-text") and "скопирован" in page.inner_text("#report-note"), "copy report")
     page.click("#restore")
     page.wait_for_selector("#attached")
     require(page.is_hidden("#progress"), "progress during confirmation")
@@ -243,7 +262,9 @@ def scenario(root, boot, descriptor, old):
             client = http.client.HTTPConnection("127.0.0.1", 19445, timeout=600)
             headers = {"Host": host, "X-Live": "1", "Cookie": cookie,
                        "X-Once": nonce if replay is None else replay, "Origin": origin}
-            client.request("GET" if op in ("", "status", "progress") else "POST", "/" + op, data, headers)
+            if op == "overview":
+                headers["X-Lang"] = "both"
+            client.request("GET" if op in ("", "status", "progress", "overview") else "POST", "/" + op, data, headers)
             response = client.getresponse()
             body = response.read()
             require(response.status == expected, op + " HTTP " + str(response.status))
@@ -252,12 +273,13 @@ def scenario(root, boot, descriptor, old):
             client.close()
             return body
 
-        require(b"0.6.0-beta.3" in request("status"), "Live")
-        require(b"0.6.0-beta.3" in request("status", host="10.0.2.15:3333"), "IPv4")
+        require(b"0.6.0-beta.4" in request("status"), "Live")
+        require(b"0.6.0-beta.4" in request("status", host="10.0.2.15:3333"), "IPv4")
         require(b'id="signin"' in request("", host="10.0.2.15:3333"), "IPv4 login form")
         request("status", expected=403, host="10.0.2.15:4333")
         request("progress", expected=204)
         request("fix", expected=403)
+        request("overview", expected=403)
         request("resume", expected=403)
         request("access", expected=403)
         request("setup", expected=403)
@@ -379,9 +401,10 @@ def scenario(root, boot, descriptor, old):
             require(len(file) == 16777321 and file[8] == 7 and
                     hashlib.sha256(file[:-64]).hexdigest().encode() == file[-64:], "NSR")
             saved = hashlib.sha256(file).digest()
-        request("poweroff")
+        require(b'"free":' in request("overview"), "authenticated overview")
+        request("reboot" if boot == "UEFI" else "poweroff")
         require(vm.wait(timeout=30) == 0, "shutdown")
-        print(boot, "OK · DHCP, HTTP 3333, headless root login, resume, logout, stale cookie refusal, CSRF, replay, CMOS model, profile refusals, USB, shutdown")
+        print(boot, "OK · DHCP, HTTP 3333, headless root login, resume, logout, stale cookie refusal, CSRF, replay, CMOS model, profile refusals, USB,", "restart" if boot == "UEFI" else "shutdown")
         return saved, cookie
     finally:
         if vm.poll() is None:
