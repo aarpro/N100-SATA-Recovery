@@ -1,6 +1,8 @@
     let mut trace=OpenOptions::new().create(true).append(true).open("trace")?;
     writeln!(trace,"{cmd}")?;
     match cmd{
+        "identify" if Path::new("other-chip").exists()=>Ok(b"SPI JEDEC=AB6018 16 MiB profile=read-only".to_vec()),
+        "identify"=>Ok(b"GigaDevice JEDEC=C86018 16 MiB profile=supported".to_vec()),
         "pi"=>Ok(fs::read("ports")?),
         "status"=>Ok(b"BCR=88 control_ok=0 enable_on_write=1 descriptor=1 read=1".to_vec()),
         "read"=>Ok(fs::read("chip")?),

@@ -42,11 +42,17 @@ s = edit(s, "switch (ich_spi_rw_restricted) {", """
     if (ich_spi_rw_restricted & READ_PROT) return ERROR_FLASHROM_FATAL;
     switch (ich_spi_rw_restricted) {""")
 s = edit(s,"msg_perr(\"Timed out waiting for RDID to complete.\\n\");","return;")
+# Keep the raw RDID even if this flashrom version has no matching part.
+# Never infer a chip from stale data after a failed RDID transaction.
+lookup = "const struct flashchip *entry = flash_id_to_entry(mfg_id, model_id);"
+s = edit(s, lookup, """extern void nsr_rdid(unsigned, unsigned);
+    nsr_rdid(mfg_id, model_id);
+    """ + lookup)
 s = edit(s,"ich_hwseq_get_flash_id(flash, ich_generation);","""ich_hwseq_get_flash_id(flash, ich_generation);
-    if (!hwseq_data->only_4k || hwseq_data->size_comp1 || total_size != 16777216 ||
-        flash->chip->manufacture_id != 0xef || flash->chip->model_id != 0x6018) {
-        return 0;
-    }""")
+    extern int nsr_geometry(unsigned, unsigned, unsigned, unsigned, unsigned);
+    if (!nsr_geometry(total_size, hwseq_data->size_comp1, hwseq_data->only_4k,
+                      flash->chip->manufacture_id, flash->chip->model_id))
+        return 0;""")
 s = edit(s,".write_register\t= ich_hwseq_write_status,", ".write_register = NULL,")
 s = edit(s,"erase_block = ich_hwseq_get_erase_block_size(addr,", """extern int nsr_erase(unsigned, unsigned);
     if (!nsr_erase(addr,len)) return -1;
@@ -60,4 +66,4 @@ p.write_text(s)
 
 for filename in ("ichspi.c", "internal.c", "flashrom.c"):
     p = Path(filename)
-    p.write_text("/* Modified by N100 SATA Recovery, 2026-12-28: restricted Intel HWSEQ. */\n"+p.read_text())
+    p.write_text("/* Modified by N100 SATA Recovery, 2026-12-29: restricted Intel HWSEQ. */\n"+p.read_text())

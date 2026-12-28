@@ -147,7 +147,13 @@ fn call(cmd: &str, bdf: &str, dir: &Path, input: Option<(&[u8], &Sector)>) -> Re
     drop(pipe);
     let output = child.wait_with_output()?;
     if !output.status.success() {
-        return Err(format!("nsr-io {cmd}: {}", output.status).into());
+        let detail = match output.status.code() {
+            Some(19) => "Не удалось определить одну микросхему SPI объёмом 16 МиБ с секторами 4 КиБ. Проверьте JEDEC и параметры SPI.",
+            Some(20) => "Ошибка чтения содержимого SPI.",
+            Some(28) => "Запись для этой микросхемы SPI не поддерживается.",
+            _ => return Err(format!("nsr-io {cmd}: {}", output.status).into()),
+        };
+        return Err(format!("{detail} (nsr-io {cmd}: {})", output.status).into());
     }
     sent?;
     Ok(output.stdout)

@@ -16,6 +16,23 @@
 #define FULL (1u<<24)
 #define SECTOR 4096u
 void *nsr_spi_bar;
+// Called by the pinned flashrom HWSEQ probe. A helper serves one request.
+// A successful hardware ID read does not require an entry in flashrom's table.
+static unsigned jedec;
+static bool write_profile;
+void nsr_rdid(unsigned vendor, unsigned model) {
+    jedec = (vendor << 16) | model;
+}
+int nsr_geometry(unsigned size, unsigned second, unsigned only4k,
+                 unsigned vendor, unsigned model) {
+    write_profile = false;
+    if (second || size != FULL || !only4k || !jedec || jedec == 0xffffff)
+        return 0;
+    // For writes require agreement between raw RDID and the recognized part.
+    write_profile = (jedec == 0xef6018 || jedec == 0xc86018)
+        && vendor == (jedec >> 16) && model == (jedec & 0xffff);
+    return 1;
+}
 static bool armed, erased;
 static unsigned next;
 static uint8_t expected[FULL], live[FULL], target[SECTOR];
@@ -161,7 +178,8 @@ int main(int argc,char **argv) {
     const bool dummy=!strcmp(argv[2],"dummy");
     const bool request=!strcmp(argv[1],"descriptor-live");
     const bool writing=request || !strcmp(argv[1],"descriptor");
-    if(!writing && strcmp(argv[1],"read"))return 13;
+    const bool identify=!dummy && !strcmp(argv[1],"identify");
+    if(!writing && !identify && strcmp(argv[1],"read"))return 13;
     if (writing && (fread(expected,1,FULL,stdin)!=FULL || fread(target,1,SECTOR,stdin)!=SECTOR)) return 14;
     if(fgetc(stdin)!=EOF || ferror(stdin))return 14;
     struct flashrom_programmer *p=NULL;
@@ -177,6 +195,15 @@ int main(int argc,char **argv) {
          dummy?"emulate=W25Q128FV,image=dummy.bin":"ich_spi_mode=hwseq")) return 18;
     int rc=19;
     if(flashrom_flash_probe(&chip,p,NULL) || flashrom_flash_getsize(chip)!=FULL)goto end;
+    if (identify) {
+        const char *vendor=(jedec>>16)==0xef?"Winbond":
+                           (jedec>>16)==0xc8?"GigaDevice":"SPI";
+        rc=printf("%s JEDEC=%06X 16 MiB profile=%s",vendor,jedec,
+                  write_profile?"supported":"read-only")>0 && fflush(stdout)==0 ? 0:21;
+        goto end;
+    }
+    // Check again in the process that would actually request BIOSWE.
+    if (!dummy && writing && !write_profile) {rc=28;goto end;}
     flashrom_flag_set(chip,FLASHROM_FLAG_VERIFY_AFTER_WRITE,true);
     flashrom_flag_set(chip,FLASHROM_FLAG_VERIFY_WHOLE_CHIP,true);
     flashrom_flag_set(chip,FLASHROM_FLAG_SKIP_UNREADABLE_REGIONS,false);

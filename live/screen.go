@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const title = "N100 SATA Recovery 0.6.0-beta.1"
+const title = "N100 SATA Recovery 0.6.0-beta.2"
 const clearScreen = "\033[0m\033[2J\033[H"
 
 // Данные о сети публикуются после открытия порта панели.

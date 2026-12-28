@@ -181,6 +181,16 @@ pub(super) fn store() -> Res<(String, String)> {
     Ok((hex(&check.stdout), boot()?))
 }
 // PI is an observation, never a substitute for board or device identity.
+fn identify(spi: &str) -> Res<bool> {
+    let report = String::from_utf8(call("identify", spi, Path::new("/"), None)?)?;
+    println!("SPI · {report}");
+    let supported = report.ends_with(" profile=supported");
+    if !supported {
+        println!("Запись для этой микросхемы SPI не поддерживается.");
+    }
+    Ok(supported)
+}
+
 fn diagnose() -> Res<()> {
     let cpu = require_cpu();
     if cpu.is_ok() {
@@ -208,7 +218,10 @@ fn diagnose() -> Res<()> {
     }
     let flags = String::from_utf8(call("status", &spi, Path::new("/"), None)?)?;
     println!("{flags}");
-    if flags.split_whitespace().any(|f| f == "enable_on_write=1") {
+    if flags.split_whitespace().any(|f| f == "read=1")
+        && identify(&spi)?
+        && flags.split_whitespace().any(|f| f == "enable_on_write=1")
+    {
         println!("SPI · разрешение записи запрашивается после подтверждения");
     }
     Ok(())
@@ -254,6 +267,10 @@ fn physical(op: &str) -> Res<()> {
     };
     if !flags.split_whitespace().any(|v| v == "read=1") {
         return Err("SPI read blocked".into());
+    }
+    // Reject unsupported writes before creating a journal or prompting.
+    if !identify(&s.spi)? && op != "backup" {
+        return Err("Доступно только сохранение копии BIOS.".into());
     }
     if op == "backup" {
         // Preserve earlier manual copies even after a second save on the same USB.

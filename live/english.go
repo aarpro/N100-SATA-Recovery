@@ -23,6 +23,10 @@ var englishText = strings.NewReplacer(
 	"контрольный файл проверен", "test file verified",
 	"проверка при выгрузке", "verified on download",
 
+	"Не удалось определить одну микросхему SPI объёмом 16 МиБ с секторами 4 КиБ. Проверьте JEDEC и параметры SPI.", "Could not identify a single 16 MiB SPI chip with 4 KiB sectors. Check the JEDEC ID and SPI configuration.",
+	"Ошибка чтения содержимого SPI.", "Failed to read SPI flash contents.",
+	"Запись для этой микросхемы SPI не поддерживается.", "Writing to this SPI chip is not supported.",
+	"Доступно только сохранение копии BIOS.", "Only BIOS backup is available.",
 	"Требуется Intel N100", "Intel N100 required",
 	"сверка дескриптора при чтении SPI", "descriptor checked when SPI is read",
 	"Дескриптор SPI отличается от эталона N100. Запись запрещена", "SPI descriptor differs from the N100 reference. Write blocked",

@@ -13,10 +13,10 @@ static void check_end(void) {
                 !strcmp(fault,"on")?0x89:0x88));
     fprintf(stderr,"BCR restored=%02x\n",bc);
     assert(!memcmp(nor+SECTOR,expected+SECTOR,FULL-SECTOR));
-    if (!strcmp(fault,"ok")) assert(erases==1 && programs && !memcmp(nor,target,SECTOR));
+    if (!strcmp(fault,"ok") || !strcmp(fault,"gd")) assert(erases==1 && programs && !memcmp(nor,target,SECTOR));
 }
 static volatile uint8_t *mapbar(const char *bdf,bool sata,bool writing,bool status) {
-    assert(!sata && writing && !status);
+    assert(!sata && !status);
     if(fault)return (uint8_t*)regs;
     fault=bdf;
     control_fd=memfd_create("control",MFD_CLOEXEC);
@@ -30,6 +30,12 @@ static volatile uint8_t *mapbar(const char *bdf,bool sata,bool writing,bool stat
         assert(ro>=0);
         close(control_fd);
         control_fd=ro;
+    }
+    // Inject the same reference bytes for the read-only and ID test commands.
+    if (!writing) {
+        FILE *f=fopen("mock.bin","rb");
+        assert(f && fread(expected,1,FULL,f)==FULL);
+        fclose(f);
     }
     memcpy(nor,expected,FULL);
     regs[1]=0xe000;
@@ -59,7 +65,12 @@ void __wrap_mmio_writew(uint16_t val,void *p) {
                      !strcmp(fault,"on")?0x89:0x88));
     switch((val>>1)&15) {
     case 0: memcpy(data,nor+addr,len);break;
-    case 6: regs[4]=!strcmp(fault,"id")?0:0x1860ef;break;
+    case 6:
+        regs[4]=!strcmp(fault,"id")?0:!strcmp(fault,"blank")?0xffffff:
+                (!strcmp(fault,"gd") || !strcmp(fault,"gd-read"))?0x1860c8:!strcmp(fault,"other")?0x1860ab:
+                !strcmp(fault,"wrong-model")?0x1840c8:0x1860ef;
+        if(!strcmp(fault,"rdid-error"))regs[1]|=2;
+        break;
     case 8: regs[4]=0;break;
     case 3:
         assert(!addr && !erases++);
