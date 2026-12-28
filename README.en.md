@@ -43,7 +43,7 @@ Before writing, the tool reads the firmware twice, compares the results and veri
 
 These screenshots show version `0.6.0-beta.1` with sample data. Select an image to enlarge it.
 
-[Test results and compatibility (Russian)](docs/images.md) · [Build and release instructions (Russian)](docs/build.md) · [Report your results](https://github.com/aarpro/N100-SATA-Recovery/issues/new?template=compatibility.yml)
+[Test results and compatibility](docs/images.en.md) · [Build and release instructions](docs/build.en.md) · [Report your results](https://github.com/aarpro/N100-SATA-Recovery/issues/new?template=compatibility.yml)
 
 ## Warranty and liability
 
