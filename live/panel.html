@@ -299,7 +299,7 @@ function drawMenu(){
  state.classList.toggle('on',on)
  actionButton.hidden=mode!=='restore'&&mode!=='enable'
  actionButton.textContent=on?tr('Вернуть стандартное меню','Restore standard menu'):tr('Включить расширенное меню','Enable advanced menu')
- const support=tr('Опытная функция только для Chatreey N100, плата HCN100-MI2 V0.3, BIOS от 08.05.2024.','Experimental. Only for Chatreey N100, HCN100-MI2 V0.3, BIOS dated May 8, 2024.')
+ const support=tr('Меню открыли вручную на одном Chatreey N100 с платой HCN100-MI2 V0.3 и BIOS от 08.05.2024. Кнопки утилиты проверены только на имитации. На других устройствах, ревизиях платы и версиях BIOS работа функции не проверялась и не гарантируется.','The menu was enabled manually on one Chatreey N100 with an HCN100-MI2 V0.3 board and BIOS dated May 8, 2024. The controls were tested only in simulation. Compatibility with other devices, board revisions and BIOS versions is untested and not guaranteed.')
  const reason={
   enable:tr('Исходное значение CMOS будет сохранено на флешке.','The original CMOS value will be saved to USB.'),
   restore:tr('После перезагрузки проверьте Advanced → Crb Advanced / Crb Chipset.','After restarting, check Advanced → Crb Advanced / Crb Chipset.'),
