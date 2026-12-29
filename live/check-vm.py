@@ -138,11 +138,23 @@ def check_actions(browser, html):
                       json={"ru": ru, "en": "OK"})
 
     page.route("**/*", respond)
+    page.emulate_media(color_scheme="dark")
     page.goto("http://panel.invalid/")
     require(page.input_value("#lang") == "en", "default English panel")
+    def check_theme(mode):
+        require(page.get_attribute("html", "data-theme") == mode, "theme " + mode)
+        require(page.is_visible("#theme " + (".sun" if mode == "dark" else ".moon")), "theme icon")
+        require(page.evaluate("getComputedStyle(document.documentElement).colorScheme") == mode, "native fields")
+    check_theme("dark")
+    require(page.get_attribute("#theme", "aria-label") == "Switch to light theme", "English theme button")
+    page.click("#theme")
+    check_theme("light")
     page.select_option("#lang", "ru")
     page.wait_for_selector("#ssh-login")
     require(page.inner_text("#ssh-password") == "recovery", "SSH password on resume")
+    require(page.get_attribute("#theme", "aria-label") == "Включить тёмную тему", "Russian theme button")
+    page.click("#theme")
+    check_theme("dark")
     check_state("")  # A visible SATA mask and an old backup do not identify the current BIOS.
     require(page.is_visible("#restart") and page.is_hidden("#menu-action"), "device controls")
     require("6 Гбит/с" in page.inner_text("#drives") and "Повторных подключений 2" in page.inner_text("#drives"),"link speed and events")
@@ -150,10 +162,12 @@ def check_actions(browser, html):
     require(page.locator(".ver").get_attribute("href").endswith("/releases"),"project link")
     page.click("#menu summary")
     require(page.is_visible("#setup") and page.is_hidden("#menu-action"),"no unverified action")
-    for menu, label in (("forms", "Crb Advanced"), ("rtc-missing", "cmos_nvram0"), ("enable fake", "menu.cm01")):
+    for menu, label in (("forms", "Crb Advanced"), ("rtc-missing", "cmos_nvram0"), ("manual fake", "Повторное включение"), ("enable fake", "Перед включением")):
         page.click("#menu-check")
         page.locator("#menu-note").filter(has_text=label).wait_for()
         check_state("")
+        if menu.startswith("manual"):
+            require("Расширенное меню включено" in page.inner_text("#menu-state"), "already enabled without USB backup")
         require(page.is_visible("#menu-firmware") == (menu!="forms"), "firmware vs RTC")
         require(page.is_visible("#menu-action") == menu.startswith("enable"), "verified BIOS controls")
     page.select_option("#lang", "en")
@@ -169,6 +183,9 @@ def check_actions(browser, html):
     page.click("#backup")
     page.wait_for_selector("#progress")
     page.locator("#stage").filter(has_text="Чтение BIOS").wait_for()
+    page.click("#theme")
+    check_theme("light")
+    require(page.is_visible("#progress") and page.is_disabled("#fix"), "theme toggle while busy")
     require(len(pending) == 1, "one pending backup")
     state = "B"
     pending.pop().fulfill(headers={"X-BIOS-State": state}, json={"ru": stub, "en": "OK"})
@@ -189,6 +206,8 @@ def check_actions(browser, html):
     require(page.is_hidden("#report-text") and "скопирован" in page.inner_text("#report-note"), "copy report")
     page.click("#restore")
     page.wait_for_selector("#attached")
+    page.click("#theme")
+    check_theme("dark")
     require(page.is_hidden("#progress"), "progress during confirmation")
     require(page.is_enabled("#confirm") and page.is_visible("#rollback-warning"), "non-blocking warning")
     require(page.inner_text("body").count("Обнаружены SATA-диски") == 1, "one warning")
@@ -207,17 +226,19 @@ def check_actions(browser, html):
     page.wait_for_selector("#progress", state="hidden")
     check_state("B")
     require("Отменено до записи" in page.inner_text("#out"), "cancellation completed")
-    require(commands == ["resume"] + ["menu-check"]*3 + ["backup", "restore", "cancel"], "unexpected request")
+    require(commands == ["resume"] + ["menu-check"]*4 + ["backup", "restore", "cancel"], "unexpected request")
     # Reload restores only the verified state returned by the service for this boot.
+    page.emulate_media(color_scheme="light")
     for state in ("B", "A", ""):
         page.reload()
+        check_theme("dark")
         check_state(state)
     for status_state in ("A", "B", ""):
         page.click("#refresh")
         check_state(status_state)
-    require(commands[7:] == ["resume"] * 3, "reload or refresh repeated a command")
+    require(commands[8:] == ["resume"] * 3, "reload or refresh repeated a command")
     page.close()
-    print("Mock panel OK: progress, backup list, disk warning, RU/EN, cancellation, cursor, reload A/B and unknown")
+    print("Mock panel OK: dark/light, persistence, progress, backup list, disk warning, RU/EN, cancellation, cursor, reload A/B and unknown")
 
 
 def scenario(root, boot, descriptor, old):
@@ -293,8 +314,8 @@ def scenario(root, boot, descriptor, old):
             client.close()
             return body
 
-        require(b"0.6.0-beta.6" in request("status"), "Live")
-        require(b"0.6.0-beta.6" in request("status", host="10.0.2.15:3333"), "IPv4")
+        require(b"0.6.0-beta.7" in request("status"), "Live")
+        require(b"0.6.0-beta.7" in request("status", host="10.0.2.15:3333"), "IPv4")
         require(b'id="signin"' in request("", host="10.0.2.15:3333"), "IPv4 login form")
         request("status", expected=403, host="10.0.2.15:4333")
         request("progress", expected=204)
@@ -321,6 +342,7 @@ def scenario(root, boot, descriptor, old):
                 browser = api.chromium.launch(executable_path=shutil.which("google-chrome") or shutil.which("chromium"), args=[
                     "--no-proxy-server","--host-resolver-rules=MAP nas-recovery.local 127.0.0.1:19445, MAP * ~NOTFOUND","--disable-background-networking"])
                 page = browser.new_page(viewport={"width":390,"height":844})
+                page.emulate_media(color_scheme="light")
                 page.goto("http://nas-recovery.local:3333/")
                 page.locator("#info").filter(has_text="N100 SATA").wait_for(state="attached")
                 page.wait_for_selector("#password")
@@ -328,11 +350,15 @@ def scenario(root, boot, descriptor, old):
                 require(page.evaluate("document.activeElement.id") == "password", "password focus")
                 require(page.input_value("#lang") == "en" and page.inner_text("#login") == "Sign in", "English by default")
                 require("recovery" not in page.inner_text("header"), "password shown before login")
+                page.click("#theme")
+                require(page.get_attribute("html", "data-theme") == "dark", "dark login")
+                require(page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "mobile layout")
                 page.select_option("#lang", "ru")
                 page.reload()
                 page.wait_for_selector("#password")
                 require(page.input_value("#lang") == "ru" and page.inner_text("#login") == "Войти", "saved Russian")
-                print("Default English, Russian selection retained after reload OK")
+                require(page.get_attribute("html", "data-theme") == "dark", "dark login remembered")
+                print("Default English, dark theme and Russian selection retained after reload OK")
                 page.fill("#password","incorrect")
                 page.click("#login")
                 page.locator("#out").filter(has_text="отклонён").wait_for()

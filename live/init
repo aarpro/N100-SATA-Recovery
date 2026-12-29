@@ -24,9 +24,9 @@ echo 1 >/proc/sys/net/ipv6/conf/all/disable_ipv6
 echo 1 >/proc/sys/net/ipv6/conf/default/disable_ipv6
 [ ! -d /sys/firmware/efi ] || /sbin/modprobe efivarfs 2>/dev/null || true
 ip link set lo up
-echo "N100 SATA Recovery 0.6.0-beta.6"
+echo "N100 SATA Recovery 0.6.0-beta.7"
 # Сначала вывести текст на сам монитор, чтобы fbcon успел принять консоль.
-printf '\033%%G\033[2J\033[H\n  N100 SATA Recovery 0.6.0-beta.6\n' >/dev/tty1
+printf '\033%%G\033[2J\033[H\n  N100 SATA Recovery 0.6.0-beta.7\n' >/dev/tty1
 font() {
   setfont -C /dev/tty1 /font.psf || echo 'tty1: setfont failed' >&2
   printf '\033%%G' >/dev/tty1

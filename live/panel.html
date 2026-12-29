@@ -1,9 +1,18 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>N100 SATA Recovery · 0.6.0-beta.6</title>
+<title>N100 SATA Recovery · 0.6.0-beta.7</title>
+<script>
+const systemTheme=window.matchMedia('(prefers-color-scheme: dark)')
+let themeChoice
+try{themeChoice=localStorage.getItem('nsr-theme')}catch{}
+function applyTheme(){
+ document.documentElement.dataset.theme=['dark','light'].includes(themeChoice)?themeChoice:systemTheme.matches?'dark':'light'
+}
+applyTheme()
+</script>
 <style>
 *{box-sizing:border-box}
-:root{--ink:#172e3e;--muted:#526778;--line:#d8e1e6;--teal:#086c60;--sky:#f4f7f9}
+:root{color-scheme:light;--ink:#172e3e;--muted:#526778;--line:#d8e1e6;--teal:#086c60;--sky:#f4f7f9}
 body{margin:0;color:var(--ink);background:var(--sky);font:15px/1.48 "Segoe UI",Arial,sans-serif}
 [hidden]{display:none!important}
 .wrap{width:min(920px,94%);margin:auto}
@@ -29,6 +38,11 @@ html[data-busy="1"] button:disabled{cursor:wait}
 button:enabled:hover{background:#eef6f6}
 header select,header button{background:#203f50;color:white;border:1px solid #4d6877;padding:7px 12px;font-size:14px}
 header button:enabled:hover{background:#345867}
+#theme{width:37px;height:37px;padding:0}
+#theme .sun,html[data-theme=dark] #theme .moon{display:none}
+html[data-theme=dark] #theme .sun{display:block;color:#ffda8b}
+:focus-visible{outline:3px solid #158dbe;outline-offset:3px}
+header :focus-visible{outline-color:#89edda}
 .primary{background:var(--teal);color:white;border-color:var(--teal)}
 .primary:enabled:hover{background:#07564d}
 #off,#confirm{color:#9e3724;border-color:#debeb4}
@@ -103,9 +117,36 @@ footer .row{align-items:flex-start}
 #unlock p{margin:8px 0 14px}
 #signin input{width:180px;margin-left:4px}
 #unlock{margin-top:0}
+:root[data-theme=dark]{
+ color-scheme:dark;--sky:#10171e;--ink:#eef4f7;--muted:#a9bdca;--line:#354754;--teal:#78deca;
+ --surface:#19242e;--control:#233440;--shade:#1d2c37;--success:#98ebd0;--active:#153531;--warning:#ffd295;
+}
+[data-theme=dark] header{background:#152936;border-bottom:1px solid var(--line)}
+[data-theme=dark] .box{background:var(--surface);box-shadow:none}
+[data-theme=dark] main :is(button,input,textarea,select){background:var(--control);border-color:#506674;color:var(--ink)}
+[data-theme=dark] main button:enabled:hover{background:#304858}
+[data-theme=dark] main .primary{background:#71d9c3;border-color:#71d9c3;color:#0c2e2a}
+[data-theme=dark] main .primary:enabled:hover{background:#99ebd9}
+[data-theme=dark] main .primary:disabled{opacity:.62}
+[data-theme=dark] #off{color:#ffbca8;border-color:#925949}
+[data-theme=dark] #confirm{background:#ab412d;border-color:#ec856a;color:white}
+[data-theme=dark] #confirm:enabled:hover{background:#bd4a32}
+[data-theme=dark] .signal svg{background:var(--control)}
+[data-theme=dark] .good .signal svg,[data-theme=dark] .badge{background:#205248;color:var(--success)}
+[data-theme=dark] .good h3{color:var(--success)}
+[data-theme=dark] .choice{background:var(--shade)}
+[data-theme=dark] .choice p{color:#c3d2db}
+[data-theme=dark] .choice.active,[data-theme=dark] #result.summary,[data-theme=dark] #boot-check.ok{border-color:#41897a;background:var(--active);color:var(--success)}
+[data-theme=dark] .choice.active h3{color:var(--ink)}
+[data-theme=dark] #boot-check,[data-theme=dark] #decision .alert{background:#402f1d;color:var(--warning)}
+[data-theme=dark] #hint.warn,[data-theme=dark] #menu-note.warn{color:var(--warning)}
+[data-theme=dark] #hint.bad{color:#ffad98}
+[data-theme=dark] .track{background:#254b49}
+[data-theme=dark] summary:before{border-color:var(--muted)}
+[data-theme=dark] :focus-visible{outline-color:#8ad6ff}
 @media(max-width:700px){
  .wrap{width:92%}.box{padding:15px}h1{font-size:19px}header{padding:15px 0}.brand{gap:7px}.brand svg{width:23px;height:23px}
- header .actions{width:100%;justify-content:space-between}header p{font-size:12px}
+ header .actions{width:100%;gap:8px}#logout{margin-left:auto}header p{font-size:12px}
  .pair{grid-template-columns:1fr;gap:10px}.choice{padding:13px}.choice p{margin:6px 0 10px}
  .status .actions{width:100%;justify-content:space-between;padding-top:6px}
  #signin label,#signin input{display:block;width:100%;margin:0}
@@ -116,8 +157,12 @@ footer .row{align-items:flex-start}
 <header><div class="wrap">
 <div class="row"><div class="brand">
 <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 1v3m4-3v3m4-3v3M8 20v3m4-3v3m4-3v3M1 8h3m-3 4h3m-3 4h3M20 8h3m-3 4h3m-3 4h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
-<h1>N100 SATA Recovery</h1><a class="ver" href="https://github.com/aarpro/N100-SATA-Recovery/releases" target="_blank" rel="noopener noreferrer">0.6.0-beta.6</a></div>
+<h1>N100 SATA Recovery</h1><a class="ver" href="https://github.com/aarpro/N100-SATA-Recovery/releases" target="_blank" rel="noopener noreferrer">0.6.0-beta.7</a></div>
 <div class="actions"><select id="lang" aria-label="Язык / Language"><option value="en" lang="en" selected>English</option><option value="ru" lang="ru">Русский</option></select>
+<button id="theme" type="button" aria-label="Switch to dark theme">
+<svg class="moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.9 13.3A9 9 0 0 1 10.7 3.1a9 9 0 1 0 10.2 10.2Z"/></svg>
+<svg class="sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+</button>
 <button hidden id="logout" data-en="Sign out">Выйти</button></div></div>
 <p><span data-en="SSH starts automatically on port 22.">SSH запускается автоматически на порту 22.</span>
 <span id="ssh-login" hidden><span data-en="Username">Логин</span> <b>root</b>, <span data-en="password">пароль</span> <b id="ssh-password"></b>.</span><br>
@@ -208,6 +253,19 @@ let lang='en',once='',action='',pending='',current='',active=false,locked=false
 let info={ru:'',en:''},result={ru:'',en:''},brief=null,files=null,overview=null
 const tr=(ru,en)=>lang==='ru'?ru:en
 const headers={'X-Lang':'both'}
+function themeLabel(){
+ const light=document.documentElement.dataset.theme==='light'
+ const title=light?tr('Включить тёмную тему','Switch to dark theme'):tr('Включить светлую тему','Switch to light theme')
+ el('theme').title=title
+ el('theme').setAttribute('aria-label',title)
+}
+el('theme').onclick=()=>{
+ themeChoice=document.documentElement.dataset.theme==='dark'?'light':'dark'
+ try{localStorage.setItem('nsr-theme',themeChoice)}catch{}
+ applyTheme()
+ themeLabel()
+}
+systemTheme.addEventListener?.('change',()=>{applyTheme();themeLabel()})
 function syncState(r){
  const code=r.headers.get('X-BIOS-State')
  current=code==='A'||code==='B'?code:''
@@ -215,7 +273,7 @@ function syncState(r){
 function buttons(state){
  locked=state
  document.documentElement.dataset.busy=state?'1':'0'
- document.querySelectorAll('button').forEach(b=>b.disabled=state)
+ document.querySelectorAll('button:not(#theme)').forEach(b=>b.disabled=state)
  el('fix').disabled=state||current==='B'
  el('restore').disabled=state||current==='A'
 }
@@ -304,7 +362,7 @@ function drawMenu(){
  const on=mode==='restore'||mode==='manual', can=mode==='restore'||mode==='enable'
  const verified=on||can||['changed','identity','backup','usb'].includes(mode)||mode.startsWith('rtc-')
  const state=el('menu-state'), actionButton=el('menu-action'), check=el('menu-check')
- state.textContent=on?tr('Маркер включён','Marker set'):mode==='enable'?tr('Стандартное меню','Standard menu'):mode==='idle'?tr('Не проверено','Not checked'):tr('Запись недоступна','Write unavailable')
+ state.textContent=on?tr('Расширенное меню включено','Advanced menu enabled'):mode==='enable'?tr('Стандартное меню','Standard menu'):mode==='idle'?tr('Не проверено','Not checked'):tr('Запись недоступна','Write unavailable')
  state.classList.toggle('on',on)
  actionButton.hidden=!can
  actionButton.textContent=on?tr('Вернуть стандартное меню','Restore standard menu'):tr('Включить расширенное меню','Enable advanced menu')
@@ -314,7 +372,7 @@ function drawMenu(){
   idle:tr('Проверка прочитает прошивку и проверит доступ к CMOS. Настройки не изменятся.','Check the firmware and CMOS access without changing any settings.'),
   enable:tr('Перед включением исходное значение CMOS будет сохранено на флешке в menu.cm01.','The original CMOS value will be saved to menu.cm01 on the USB drive before activation.'),
   restore:tr('После перезагрузки откройте Advanced → Crb Advanced / Crb Chipset. Исходное значение сохранено.','After restarting, open Advanced → Crb Advanced / Crb Chipset. The original value is saved.'),
-  manual:tr('Маркер уже установлен. На флешке нет исходного значения для возврата.','The marker is already set. No original value is available on this USB drive.'),
+  manual:tr('Повторное включение не требуется. На флешке нет файла menu.cm01 с исходным значением для возврата.','No action needed. This USB drive has no menu.cm01 file containing the original value for restore.'),
   changed:tr('Значение CMOS изменилось и не совпадает с сохранённым.','The CMOS value has changed since the backup.'),
   blocked:tr('Проверьте флешку и завершите проверку SATA.','Check USB storage and finish SATA verification.'),
   busy:tr('Устройство занято. Дождитесь окончания операции.','Device busy. Wait for the operation to finish.'),
@@ -337,7 +395,7 @@ function drawMenu(){
  }
  el('menu-firmware').hidden=!verified
  el('menu-note').textContent=reason[mode]||tr('Проверка прервана. Обновите данные устройства.','Check interrupted. Refresh device status.')
- el('menu-note').classList.toggle('warn',!can&&mode!=='idle')
+ el('menu-note').classList.toggle('warn',!can&&!on&&mode!=='idle')
  el('setup').hidden=!overview?.setup||overview?.check==='pending'
 }
 el('menu-action').onclick=()=>{
@@ -456,6 +514,7 @@ function endProgress(){
  el('result-title').hidden=false
 }
 function render(){
+ themeLabel()
  drawProgress()
  document.documentElement.lang=el('lang').value=lang
  for(const label of labels)label.textContent=label.dataset[lang]

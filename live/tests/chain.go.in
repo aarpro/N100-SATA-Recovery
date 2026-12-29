@@ -113,6 +113,16 @@ func TestChain(t *testing.T) {
 	base := bytes.Repeat([]byte{0x37},114)
 	put(cell,base)
 	put("firmware", []byte("first"))
+	manual := bytes.Clone(base)
+	manual[0x61]=0x5a
+	put(cell,manual)
+	check(strings.HasPrefix(menuStatus(),"manual "),"detect previously enabled menu")
+	expect(menuCommand("menu-restore",[]byte("CMOS "+menuOverview())),"не изменены")
+	expect(menuCommand("menu-enable",[]byte("CMOS "+menuOverview())),"не изменены")
+	_, backupErr := os.Stat("usb/menu.cm01")
+	check(bytes.Equal(read(cell),manual) && os.IsNotExist(backupErr),"no write, no invented backup")
+	put(cell,base)
+	lastMenu=""
 	check(menuOverview()=="idle","menu probe must be explicit")
 	expect(post("menu-check"),"Запись не выполнялась")
 	menuStale := []byte("CMOS "+menuOverview())

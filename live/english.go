@@ -73,6 +73,7 @@ var englishText = strings.NewReplacer(
 	"Подмена монтирования / nested sysfs mount", "Nested sysfs mount",
 	"Некорректная FADT / invalid FADT", "Invalid FADT",
 	"Нет единственного cmos_nvram0 / no unique provider", "No unique cmos_nvram0 provider",
+	"Не подтверждён rtc_cmos / provider mismatch", "RTC provider mismatch (rtc_cmos)",
 	"Не подтверждён rtc_cmos PNP0B00 / provider mismatch", "RTC provider mismatch (rtc_cmos PNP0B00)",
 
 	"Занято", "Busy",

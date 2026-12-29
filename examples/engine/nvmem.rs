@@ -66,7 +66,17 @@ fn alarms(data: &[u8]) -> Res<[u8; 3]> {
     }
     Ok(data[106..109].try_into()?)
 }
+// Some N100 boards register the legacy CMOS clock as an x86 platform
+// device, without a PNP node. Do not treat a failed PNP check as a fallback.
+fn platform_rtc(parent: &Path, bus: &Path, driver: &Path, alias: &str) -> bool {
+    parent == Path::new("/sys/devices/platform/rtc_cmos")
+        && bus == Path::new("/sys/bus/platform")
+        && driver == Path::new("/sys/bus/platform/drivers/rtc_cmos")
+        && alias == "platform:rtc_cmos"
+}
+
 struct Provider {
+    source: &'static str,
     len: u64,
     ro: bool,
     alarm: [u8; 3],
@@ -89,17 +99,28 @@ fn discover() -> Res<Provider> {
     if !parent.starts_with("/sys/devices")
         || dir.file_name() != Some(NODE.as_ref())
         || dir.join("subsystem").canonicalize()? != Path::new("/sys/bus/nvmem")
-        || parent.join("driver").canonicalize()? != Path::new("/sys/bus/pnp/drivers/rtc_cmos")
-        || parent.join("subsystem").canonicalize()? != Path::new("/sys/bus/pnp")
-        || !text(parent.join("id"))?
-            .lines()
-            .any(|s| s.eq_ignore_ascii_case("PNP0B00"))
-        || (parent.join("firmware_node/hid").try_exists()?
-            && !text(parent.join("firmware_node/hid"))?.eq_ignore_ascii_case("PNP0B00"))
         || text(dir.join("type"))? != "Unknown"
     {
-        return Err("Не подтверждён rtc_cmos PNP0B00 / provider mismatch".into());
+        return Err("Не подтверждён rtc_cmos / provider mismatch".into());
     }
+    let bus = parent.join("subsystem").canonicalize()?;
+    let driver = parent.join("driver").canonicalize()?;
+    let source = if bus == Path::new("/sys/bus/pnp") {
+        if driver != Path::new("/sys/bus/pnp/drivers/rtc_cmos")
+            || !text(parent.join("id"))?
+                .lines()
+                .any(|s| s.eq_ignore_ascii_case("PNP0B00"))
+            || (parent.join("firmware_node/hid").try_exists()?
+                && !text(parent.join("firmware_node/hid"))?.eq_ignore_ascii_case("PNP0B00"))
+        {
+            return Err("Не подтверждён rtc_cmos PNP0B00 / provider mismatch".into());
+        }
+        "PNP0B00"
+    } else if platform_rtc(parent, &bus, &driver, &text(parent.join("modalias"))?) {
+        "platform"
+    } else {
+        return Err("Не подтверждён rtc_cmos / provider mismatch".into());
+    };
     let mut count = 0;
     for e in fs::read_dir("/sys/class/rtc")? {
         let p = e?.path();
@@ -129,6 +150,7 @@ fn discover() -> Res<Provider> {
     let table = bounded(Path::new("/sys/firmware/acpi/tables/FACP"), 4096)?;
     let alarm = alarms(&table)?;
     Ok(Provider {
+        source,
         len: m.len(),
         ro,
         alarm,
@@ -144,7 +166,8 @@ pub(super) fn live_info() {
         println!("Обнаружен cmos_nvram0.");
         match discover() {
             Ok(p) => println!(
-                "rtc_cmos PNP0B00 · размер {} · только чтение={} · FADT без исключений={}",
+                "rtc_cmos {} · размер {} · только чтение={} · FADT без исключений={}",
+                p.source,
                 p.len,
                 p.ro,
                 p.alarm == [0; 3]
@@ -365,4 +388,32 @@ fn rtc_menu_guards() {
     assert_eq!(choice(ON, Some(0x37)), "restore");
     assert_eq!(choice(0x37, Some(0x37)), "enable");
     assert_eq!(choice(0x38, Some(0x37)), "changed");
+}
+
+#[test]
+fn platform_clock_identity() {
+    let parent = Path::new("/sys/devices/platform/rtc_cmos");
+    let bus = Path::new("/sys/bus/platform");
+    let driver = Path::new("/sys/bus/platform/drivers/rtc_cmos");
+    let alias = "platform:rtc_cmos";
+    assert!(platform_rtc(parent, bus, driver, alias));
+    assert!(!platform_rtc(
+        Path::new("/sys/devices/platform/rtc0"),
+        bus,
+        driver,
+        alias
+    ));
+    assert!(!platform_rtc(
+        parent,
+        Path::new("/sys/bus/pnp"),
+        driver,
+        alias
+    ));
+    assert!(!platform_rtc(
+        parent,
+        bus,
+        Path::new("/sys/bus/platform/drivers/rtc"),
+        alias
+    ));
+    assert!(!platform_rtc(parent, bus, driver, "platform:other"));
 }
