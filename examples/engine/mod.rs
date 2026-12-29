@@ -1,3 +1,4 @@
+mod menu_probe;
 mod history;
 mod live;
 mod nvmem;

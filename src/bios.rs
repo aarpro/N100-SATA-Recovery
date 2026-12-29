@@ -27,20 +27,15 @@ pub enum Failure {
     Unverified,
 }
 pub type Id = [u8; 32];
-pub struct Evidence<'a> {
-    pub model: &'a str,
-    pub board: &'a str,
-    pub revision: &'a str,
-    pub bios_date: &'a str,
+pub struct Evidence {
+    pub mechanism_verified: bool,
     /// Must come from independently verified identity, never user input or placeholder DMI.
     pub verified_id: Option<Id>,
     pub exclusive_byte_access: bool,
 }
-impl Evidence<'_> {
+impl Evidence {
     fn validate(&self) -> Result<Id, Failure> {
-        if (self.model, self.board, self.revision, self.bios_date)
-            != ("Chatreey N100", "HCN100-MI2", "V0.3", "2024-05-08")
-        {
+        if !self.mechanism_verified {
             return Err(Failure::Identity);
         }
         let id = self
@@ -66,7 +61,7 @@ pub fn record(id: Id, original: u8) -> Record {
     r
 }
 pub trait Session {
-    fn evidence(&self) -> Result<Evidence<'_>, Failure>;
+    fn evidence(&self) -> Result<Evidence, Failure>;
     fn read(&mut self, index: u8) -> Result<u8, Failure>;
     /// Only one absolute byte under exclusive access. No automatic retry.
     fn write_byte(&mut self, index: u8, value: u8) -> Result<(), Failure>;

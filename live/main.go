@@ -383,6 +383,7 @@ func operation(owner, op string, data []byte) string {
 			failed = true
 			return string(out) + "\nСТОП. Не выключайте и не повторяйте запись."
 		}
+		lastMenu = ""
 		bootResult = "pending"
 		if strings.HasSuffix(word, "-RESTORE-A") {
 			verifiedBIOS.Store("A")
@@ -390,6 +391,10 @@ func operation(owner, op string, data []byte) string {
 			verifiedBIOS.Store("B")
 		}
 		return string(out)
+	}
+	if op == "menu-check" && owner != "" {
+		menuStatus()
+		return "Проверка меню завершена. Запись не выполнялась."
 	}
 	if (op == "menu-enable" || op == "menu-restore") && owner != "" {
 		return menuCommand(op,data)

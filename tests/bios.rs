@@ -2,8 +2,7 @@ use n100_sata_recovery::bios::{Action::*, Failure::*, Outcome::*, *};
 struct Mock {
     bytes: [u8; 256],
     id: Id,
-    rev: &'static str,
-    date: &'static str,
+    mechanism: bool,
     safe: bool,
     backup: Option<Record>,
     reads: usize,
@@ -15,8 +14,7 @@ impl Mock {
         Self {
             bytes: core::array::from_fn(|i| i as u8),
             id: [7; 32],
-            rev: "V0.3",
-            date: "2024-05-08",
+            mechanism: true,
             safe: true,
             backup: None,
             reads: 0,
@@ -33,12 +31,9 @@ impl Mock {
     }
 }
 impl Session for Mock {
-    fn evidence(&self) -> Result<Evidence<'_>, Failure> {
+    fn evidence(&self) -> Result<Evidence, Failure> {
         Ok(Evidence {
-            model: "Chatreey N100",
-            board: "HCN100-MI2",
-            revision: self.rev,
-            bios_date: self.date,
+            mechanism_verified: self.mechanism,
             verified_id: Some(self.id),
             exclusive_byte_access: self.safe,
         })
@@ -173,12 +168,9 @@ fn faults() {
 #[test]
 fn compatibility() {
     let mut m = Mock::new();
-    m.rev = "Default string";
+    m.mechanism = false;
     assert_eq!(m.run(Enable), Err(Identity));
-    m.rev = "V0.3";
-    m.date = "2024-05-09";
-    assert_eq!(m.run(Enable), Err(Identity));
-    m.date = "2024-05-08";
+    m.mechanism = true;
     m.id = [0; 32];
     assert_eq!(m.run(Enable), Err(Identity));
     m.id = [7; 32];

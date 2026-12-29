@@ -8,7 +8,7 @@ import struct
 import time
 
 
-READY = ("N100 SATA Recovery 0.6.0-beta.5", "Open the web panel in a browser on the same network:",
+READY = ("N100 SATA Recovery 0.6.0-beta.6", "Open the web panel in a browser on the same network:",
          "http://10.0.2.15:3333", "http://nas-recovery.local:3333", "SSH root@10.0.2.15:22 SHA256:")
 FORBIDDEN = ("Local menu", "Choice", "Enter a number", "Technical diagnostics", "Save current BIOS",
              "Repair SATA", "Roll back SATA", "Check BIOS menu access", "Test saving to USB",

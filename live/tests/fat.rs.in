@@ -1,5 +1,15 @@
 // Built only with chain.py's synthetic descriptor. Run in the disposable guest.
 pub fn fat_probe() {
+    // QEMU only. Confirm the guest kernel permits locking and reading the cell.
+    // Never open the CMOS node for writing, and never print its contents.
+    {
+        use std::os::unix::fs::FileExt;
+        let f = File::open("/sys/bus/nvmem/devices/cmos_nvram0/nvmem").unwrap();
+        f.try_lock().unwrap();
+        let mut b = [0];
+        let offset = u64::from(n100_sata_recovery::bios::INDEX - 14);
+        assert_eq!(f.read_at(&mut b, offset).unwrap(), 1);
+    }
     struct Mock;
     impl Reader for Mock {
         fn check(&mut self, parent: &Path) -> backup::Result<Context> {

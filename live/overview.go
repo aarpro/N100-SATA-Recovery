@@ -152,6 +152,6 @@ func overviewData() map[string]any {
 	return map[string]any{
 		"drives": sataDrives("/sys"), "links": sataLinks("/sys",string(log)),
 		"free": freeBytes(), "check": bootResult, "setup": setupAvailable(),
-		"menu": menuStatus(),
+		"menu": menuOverview(),
 	}
 }

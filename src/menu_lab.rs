@@ -10,12 +10,9 @@ struct Model<'a, S> {
     writes: u8,
 }
 impl<S: Store> Session for Model<'_, S> {
-    fn evidence(&self) -> Result<Evidence<'_>, Failure> {
+    fn evidence(&self) -> Result<Evidence, Failure> {
         Ok(Evidence {
-            model: "Chatreey N100",
-            board: "HCN100-MI2",
-            revision: "V0.3",
-            bios_date: "2024-05-08",
+            mechanism_verified: true,
             verified_id: Some([0x42; 32]),
             exclusive_byte_access: true,
         })

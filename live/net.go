@@ -200,6 +200,7 @@ func panel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		failures = 0
+		lastMenu = ""
 		session = token()
 		http.SetCookie(w, webCookie(session))
 	} else {

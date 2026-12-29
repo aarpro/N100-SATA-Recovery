@@ -1,6 +1,6 @@
 [package]
 name = "n100-sata-recovery"
-version = "0.6.0-beta.5"
+version = "0.6.0-beta.6"
 edition = "2021"
 publish = false
 
@@ -9,3 +9,4 @@ sha2 = { version = "0.10", default-features = false, features = ["force-soft"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+lzma-rust2 = { version = "0.15", default-features = false, features = ["std"] }

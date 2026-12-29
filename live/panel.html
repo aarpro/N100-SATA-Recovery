@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>N100 SATA Recovery · 0.6.0-beta.5</title>
+<title>N100 SATA Recovery · 0.6.0-beta.6</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#172e3e;--muted:#526778;--line:#d8e1e6;--teal:#086c60;--sky:#f4f7f9}
@@ -65,7 +65,11 @@ main{padding:18px 0 24px}
 #menu{padding-block:0}
 #menu-state{float:right;font-size:13px;font-weight:500;color:var(--muted)}
 #menu-state.on{color:var(--teal)}
-#menu p{margin-bottom:10px}
+#menu p{margin:0 0 12px}
+#menu-firmware{font-size:14px;color:var(--teal);font-weight:600}
+#menu-note{font-size:15px}
+#menu-note.warn{color:#884800}
+#menu .actions{margin-bottom:14px}
 @media(max-width:600px){#menu-state{float:none;display:block;padding-left:24px}}
 #report{padding:7px 12px;font-size:14px}
 summary{font-weight:600;list-style:none;padding:14px 0}
@@ -112,7 +116,7 @@ footer .row{align-items:flex-start}
 <header><div class="wrap">
 <div class="row"><div class="brand">
 <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 1v3m4-3v3m4-3v3M8 20v3m4-3v3m4-3v3M1 8h3m-3 4h3m-3 4h3M20 8h3m-3 4h3m-3 4h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
-<h1>N100 SATA Recovery</h1><a class="ver" href="https://github.com/aarpro/N100-SATA-Recovery/releases" target="_blank" rel="noopener noreferrer">0.6.0-beta.5</a></div>
+<h1>N100 SATA Recovery</h1><a class="ver" href="https://github.com/aarpro/N100-SATA-Recovery/releases" target="_blank" rel="noopener noreferrer">0.6.0-beta.6</a></div>
 <div class="actions"><select id="lang" aria-label="Язык / Language"><option value="en" lang="en" selected>English</option><option value="ru" lang="ru">Русский</option></select>
 <button hidden id="logout" data-en="Sign out">Выйти</button></div></div>
 <p><span data-en="SSH starts automatically on port 22.">SSH запускается автоматически на порту 22.</span>
@@ -158,8 +162,11 @@ footer .row{align-items:flex-start}
 <div id="space" class="sub"></div><div id="files"></div><p class="sub" id="empty"></p>
 </section>
 <details id="menu" class="box"><summary><span data-en="Advanced BIOS menu">Расширенное меню BIOS</span><span id="menu-state"></span></summary>
-<p id="menu-note" class="sub"></p>
+<p id="menu-firmware" hidden data-en="Firmware matches · SATA descriptor, CMOS marker check and both menu rules verified">В прошивке совпали дескриптор SATA, проверка маркера CMOS и условия показа обоих разделов.</p>
+<p id="menu-note" role="status"></p>
+<p class="sub" data-en="Experimental. Only tested manually on one Chatreey N100. Operation on other devices is untested and not guaranteed. SATA repair works independently.">Опытная функция. Меню открывали вручную на одном Chatreey N100. На других устройствах работа не проверялась и не гарантируется. Для исправления SATA эта функция не нужна.</p>
 <div class="actions"><button id="menu-action" class="primary" hidden></button>
+<button id="menu-check" data-op="menu-check"></button>
 <button id="setup" hidden data-en="Restart into BIOS">Перезагрузить в BIOS</button></div>
 </details>
 </div>
@@ -293,28 +300,51 @@ function drawPorts(mask){
  hint.textContent=note;hint.className=kind;hint.hidden=!note
 }
 function drawMenu(){
- const mode=overview?.menu?.split(' ')[0], on=mode==='restore'||mode==='manual'
- const state=el('menu-state'), actionButton=el('menu-action')
- state.textContent=on?tr('Маркер включён','Marker set'):mode==='enable'?tr('Стандартное меню','Standard menu'):tr('Не подтверждено','Unverified')
+ const mode=overview?.menu?.split(' ')[0]||'unavailable'
+ const on=mode==='restore'||mode==='manual', can=mode==='restore'||mode==='enable'
+ const verified=on||can||['changed','identity','backup','usb'].includes(mode)||mode.startsWith('rtc-')
+ const state=el('menu-state'), actionButton=el('menu-action'), check=el('menu-check')
+ state.textContent=on?tr('Маркер включён','Marker set'):mode==='enable'?tr('Стандартное меню','Standard menu'):mode==='idle'?tr('Не проверено','Not checked'):tr('Запись недоступна','Write unavailable')
  state.classList.toggle('on',on)
- actionButton.hidden=mode!=='restore'&&mode!=='enable'
+ actionButton.hidden=!can
  actionButton.textContent=on?tr('Вернуть стандартное меню','Restore standard menu'):tr('Включить расширенное меню','Enable advanced menu')
- const support=tr('Меню открыли вручную на одном Chatreey N100 с платой HCN100-MI2 V0.3 и BIOS от 08.05.2024. Кнопки утилиты проверены только на имитации. На других устройствах, ревизиях платы и версиях BIOS работа функции не проверялась и не гарантируется.','The menu was enabled manually on one Chatreey N100 with an HCN100-MI2 V0.3 board and BIOS dated May 8, 2024. The controls were tested only in simulation. Compatibility with other devices, board revisions and BIOS versions is untested and not guaranteed.')
+ check.textContent=mode==='idle'?tr('Проверить BIOS','Check BIOS'):tr('Проверить снова','Check again')
+ check.classList.toggle('primary',!can)
  const reason={
-  enable:tr('Исходное значение CMOS будет сохранено на флешке.','The original CMOS value will be saved to USB.'),
-  restore:tr('После перезагрузки проверьте Advanced → Crb Advanced / Crb Chipset.','After restarting, check Advanced → Crb Advanced / Crb Chipset.'),
-  manual:tr('Исходное значение не сохранено на этой флешке. Возврат недоступен.','Original value missing on this USB. Restore unavailable.'),
-  changed:tr('Значение изменилось. Запись недоступна.','Value changed. Write unavailable.'),
-  blocked:tr('Проверьте флешку и завершите проверку SATA.','Check USB storage and finish SATA verification.')
+  idle:tr('Проверка прочитает прошивку и проверит доступ к CMOS. Настройки не изменятся.','Check the firmware and CMOS access without changing any settings.'),
+  enable:tr('Перед включением исходное значение CMOS будет сохранено на флешке в menu.cm01.','The original CMOS value will be saved to menu.cm01 on the USB drive before activation.'),
+  restore:tr('После перезагрузки откройте Advanced → Crb Advanced / Crb Chipset. Исходное значение сохранено.','After restarting, open Advanced → Crb Advanced / Crb Chipset. The original value is saved.'),
+  manual:tr('Маркер уже установлен. На флешке нет исходного значения для возврата.','The marker is already set. No original value is available on this USB drive.'),
+  changed:tr('Значение CMOS изменилось и не совпадает с сохранённым.','The CMOS value has changed since the backup.'),
+  blocked:tr('Проверьте флешку и завершите проверку SATA.','Check USB storage and finish SATA verification.'),
+  busy:tr('Устройство занято. Дождитесь окончания операции.','Device busy. Wait for the operation to finish.'),
+  cpu:tr('Не удалось подтвердить процессор Intel N100.','Could not verify an Intel N100 processor.'),
+  pci:tr('Не удалось определить контроллеры SPI и SATA.','Could not identify the SPI and SATA controllers.'),
+  spi:tr('Не удалось прочитать прошивку через SPI.','Could not read the firmware via SPI.'),
+  descriptor:tr('Первые 4096 байт не совпадают с вариантами A или B.','The first 4096 bytes do not match A or B.'),
+  volume:tr('Не удалось разобрать модули Setup и AMITSE в прошивке.','Could not parse the Setup and AMITSE firmware modules.'),
+  callback:tr('Не подтверждена проверка значения 0x5A в ячейке CMOS 0x6F.','Could not verify the firmware check for 0x5A at CMOS 0x6F.'),
+  forms:tr('Условия показа Crb Advanced и Crb Chipset не подтверждены.','Could not verify the visibility rules for Crb Advanced and Crb Chipset.'),
+  'rtc-missing':tr('Система не обнаружила память CMOS (cmos_nvram0).','The system did not detect CMOS storage (cmos_nvram0).'),
+  'rtc-provider':tr('Не удалось подтвердить устройство RTC или таблицу ACPI.','Could not verify the RTC device or ACPI table.'),
+  'rtc-layout':tr('Разметка CMOS не подтверждена или ячейка занята часами.','CMOS layout unknown or cell reserved by the clock.'),
+  'rtc-protected':tr('Доступ к CMOS только для чтения.','CMOS is read-only.'),
+  'rtc-access':tr('Система не разрешила доступ к CMOS.','The system denied CMOS access.'),
+  'rtc-read':tr('Не удалось дважды прочитать одно и то же значение CMOS.','Two consistent CMOS reads could not be obtained.'),
+  identity:tr('Нельзя привязать копию к этому устройству.','Could not associate a backup with this device.'),
+  usb:tr('Раздел копий на флешке недоступен.','The USB backup partition is unavailable.'),
+  backup:tr('Файл menu.cm01 повреждён или создан на другом устройстве.','The menu.cm01 backup is corrupt or belongs to another device.')
  }
- el('menu-note').textContent=support+' '+(reason[mode]||tr('Не удалось подтвердить совместимость платы или доступ к CMOS.','Board compatibility or CMOS access could not be verified.'))
+ el('menu-firmware').hidden=!verified
+ el('menu-note').textContent=reason[mode]||tr('Проверка прервана. Обновите данные устройства.','Check interrupted. Refresh device status.')
+ el('menu-note').classList.toggle('warn',!can&&mode!=='idle')
  el('setup').hidden=!overview?.setup||overview?.check==='pending'
 }
 el('menu-action').onclick=()=>{
  const status=overview?.menu||'', mode=status.split(' ')[0]
  if(!['enable','restore'].includes(mode))return
- const question=tr('Я проверил маркировку Chatreey N100, HCN100-MI2 V0.3 и дату BIOS 08.05.2024. Другие программы не меняют CMOS. Изменить один байт CMOS? На другой плате это может нарушить загрузку.','I verified Chatreey N100, HCN100-MI2 V0.3 and BIOS date May 8, 2024. No other program is changing CMOS. Change one CMOS byte? A different board may fail to boot.')
- if(window.confirm(el('menu-action').textContent+'\n\n'+question))send('menu-'+mode,'HCN100-MI2 V0.3 '+status)
+ const question=tr('Изменится один байт CMOS (0x6F). Сама прошивка останется прежней. При несовместимости устройство может не загрузиться. Продолжить?','This changes one CMOS byte (0x6F) and leaves the firmware intact. An incompatible device may fail to boot. Continue?')
+ if(window.confirm(el('menu-action').textContent+'\n\n'+question))send('menu-'+mode,'CMOS '+status)
 }
 el('setup').onclick=()=>{if(window.confirm(tr('Перезагрузить устройство для входа в BIOS?','Restart the device into BIOS setup?')))send('setup')}
 // Build a new report from known codes only. No raw diagnostics, drive names,
@@ -371,6 +401,8 @@ function drawFiles(){
  el('empty').textContent=files===null?tr('Список копий недоступен.','Backup list unavailable.'):tr('Сохранённых копий пока нет.','No saved backups yet.')
 }
 const stages={
+ menuCheck:['Чтение BIOS и проверка доступа к CMOS','Reading BIOS and checking CMOS access'],
+ menuWrite:['Повторная проверка BIOS и изменение CMOS','Rechecking BIOS and updating CMOS'],
  prepare:['Проверка условий','Checking requirements'],
  read1:['Чтение BIOS · 1 из 2','Reading BIOS · 1 of 2'],
  read2:['Чтение BIOS · 2 из 2','Reading BIOS · 2 of 2'],
@@ -397,7 +429,7 @@ function drawProgress(){
 function startProgress(op){
  const commit=op.startsWith('CONFIRM-')
  const poll=commit||['fix','restore','backup'].includes(op)
- const stage=poll?(commit?'recheck':'prepare'):op.startsWith('download-')?'download':
+ const stage=op==='menu-check'?'menuCheck':op.startsWith('menu-')?'menuWrite':poll?(commit?'recheck':'prepare'):op.startsWith('download-')?'download':
   ['model','cycle','cycle-a'].includes(op)?'simulation':['test','cancel'].includes(op)?op:null
  if(!stage)return
  const work=job={start:Date.now(),stage}
@@ -531,7 +563,12 @@ async function send(op,body='',filename=''){
  }else if(op==='backup'&&r.ok&&verified&&!message.ru.includes('СТОП')){
   summary={ru:'Копия BIOS сохранена на флешке. Контрольная сумма SHA-256 проверена.',en:'BIOS saved to USB. SHA-256 checksum verified.'}
  }
- if(active&&!action&&(['backup','cancel','cycle','menu-enable','menu-restore'].includes(op)||op.startsWith('CONFIRM-')))await copies()
+ if(active&&!action&&(['backup','cancel','cycle','menu-check','menu-enable','menu-restore'].includes(op)||op.startsWith('CONFIRM-')))await copies()
+ if(op==='menu-check'&&message.ru==='Проверка меню завершена. Запись не выполнялась.'){
+  show({ru:'',en:''})
+  el('menu').scrollIntoView({block:'nearest'})
+  return
+ }
  if(done)session(true)
  show(message,summary)
  if(m||done||op.startsWith('menu-')||op==='setup'||op==='backup'||message.ru.includes('СТОП'))el('result').scrollIntoView({block:'nearest'})

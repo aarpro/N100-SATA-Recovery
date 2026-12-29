@@ -97,6 +97,7 @@ def check_actions(browser, html):
     stub = "Копия проверена / verified Corrected PI=n/a SHA256=" + "a"*64
     warning = "Внимание! Обнаружены SATA-диски. После перезапуска доступность второго порта может измениться."
     commands = []
+    menu = "idle"
     pending = []
     state = status_state = ""
 
@@ -115,7 +116,7 @@ def check_actions(browser, html):
             return route.fulfill(content_type="text/html; charset=utf-8", body=html)
         if op == "overview":
             return route.fulfill(json=dict(drives=[dict(Port=1, Model="Private <sample>", Bytes=10**13)],
-                                           free=178*1024**2, check="restored",setup=True,menu="enable fake",
+                                           free=178*1024**2, check="restored",setup=True,menu=menu,
                                            links=[dict(Port=1,Speed="6.0",Errors=1,Reconnects=2,Observed=True)]))
         if op == "copies":
             return route.fulfill(json=[dict(role="backup", state="B", file="backup.nsr")])
@@ -130,6 +131,7 @@ def check_actions(browser, html):
             return
         ru = {
             "status": "N100 SATA Recovery • 192.0.2.1\nUSB Live · FAT32 · раздел копий доступен\nIntel N100 · AHCI PI=0x03",
+            "menu-check": "Проверка меню завершена. Запись не выполнялась.",
             "restore": stub + "\n" + warning + "\nCONFIRM-" + "f"*48,
         }.get(op, "OK")
         route.fulfill(headers={"X-BIOS-State": status_state if op == "status" else state},
@@ -147,7 +149,16 @@ def check_actions(browser, html):
     require("контакты" in page.inner_text("#hint"),"unstable link guidance")
     require(page.locator(".ver").get_attribute("href").endswith("/releases"),"project link")
     page.click("#menu summary")
-    require(page.is_visible("#setup") and page.is_visible("#menu-action"),"BIOS controls")
+    require(page.is_visible("#setup") and page.is_hidden("#menu-action"),"no unverified action")
+    for menu, label in (("forms", "Crb Advanced"), ("rtc-missing", "cmos_nvram0"), ("enable fake", "menu.cm01")):
+        page.click("#menu-check")
+        page.locator("#menu-note").filter(has_text=label).wait_for()
+        check_state("")
+        require(page.is_visible("#menu-firmware") == (menu!="forms"), "firmware vs RTC")
+        require(page.is_visible("#menu-action") == menu.startswith("enable"), "verified BIOS controls")
+    page.select_option("#lang", "en")
+    require("Enable advanced menu" in page.inner_text("#menu-action"),"English BIOS controls")
+    page.select_option("#lang", "ru")
     page.once("dialog", lambda dialog: dialog.dismiss())
     page.click("#menu-action")
     page.click("#menu summary")
@@ -196,7 +207,7 @@ def check_actions(browser, html):
     page.wait_for_selector("#progress", state="hidden")
     check_state("B")
     require("Отменено до записи" in page.inner_text("#out"), "cancellation completed")
-    require(commands == ["resume", "backup", "restore", "cancel"], "unexpected request")
+    require(commands == ["resume"] + ["menu-check"]*3 + ["backup", "restore", "cancel"], "unexpected request")
     # Reload restores only the verified state returned by the service for this boot.
     for state in ("B", "A", ""):
         page.reload()
@@ -204,7 +215,7 @@ def check_actions(browser, html):
     for status_state in ("A", "B", ""):
         page.click("#refresh")
         check_state(status_state)
-    require(commands[4:] == ["resume"] * 3, "reload or refresh repeated a command")
+    require(commands[7:] == ["resume"] * 3, "reload or refresh repeated a command")
     page.close()
     print("Mock panel OK: progress, backup list, disk warning, RU/EN, cancellation, cursor, reload A/B and unknown")
 
@@ -282,12 +293,13 @@ def scenario(root, boot, descriptor, old):
             client.close()
             return body
 
-        require(b"0.6.0-beta.5" in request("status"), "Live")
-        require(b"0.6.0-beta.5" in request("status", host="10.0.2.15:3333"), "IPv4")
+        require(b"0.6.0-beta.6" in request("status"), "Live")
+        require(b"0.6.0-beta.6" in request("status", host="10.0.2.15:3333"), "IPv4")
         require(b'id="signin"' in request("", host="10.0.2.15:3333"), "IPv4 login form")
         request("status", expected=403, host="10.0.2.15:4333")
         request("progress", expected=204)
         request("fix", expected=403)
+        request("menu-check", expected=403)
         request("menu-enable", expected=403)
         request("menu-restore", expected=403)
         request("overview", expected=403)
@@ -389,7 +401,7 @@ def scenario(root, boot, descriptor, old):
         require(request("ssh").decode().strip() == "Команда отклонена", "SSH key endpoint disabled")
         print(boot, "SSH key upload refused")
         info = request("bios").decode()
-        require("RTC NVMEM" in info and "запрещены" in info,"RTC")
+        require("RTC NVMEM" in info and "запрещены" in info and "rtc_cmos PNP0B00 · размер" in info,"RTC")
         print(info.strip())
         used = nonce
         require(b"256/256" in request("model"), "CMOS")
@@ -413,8 +425,10 @@ def scenario(root, boot, descriptor, old):
                     hashlib.sha256(file[:-64]).hexdigest().encode() == file[-64:], "NSR")
             saved = hashlib.sha256(file).digest()
         overview = json.loads(request("overview"))
-        require(overview["free"]>0 and overview["menu"]=="unsupported","storage and unsupported RTC")
-        require("не изменены" in request("menu-enable", b"HCN100-MI2 V0.3 enable fake").decode(), "no RTC changes")
+        require(overview["free"]>0 and overview["menu"]=="idle","no automatic SPI probe")
+        require("Запись не выполнялась" in request("menu-check").decode(),"read-only check")
+        require(json.loads(request("overview"))["menu"] in ("cpu","pci"),"reject unsupported guest")
+        require("не изменены" in request("menu-enable", b"CMOS enable fake").decode(), "no RTC changes")
         if boot == "BIOS":
             require(not overview["setup"],"legacy setup")
         request("reboot" if boot == "UEFI" else "poweroff")

@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
     p.write_text(s.replace('"/backup"', '"'+str(d/'usb')+'"').replace('"/run"', '"usb"'))
     p = d/"examples/engine/nvmem.rs"
     s = stub(p.read_text(), "supported", "Ok(())")
+    s = stub(s, "proof", 'Ok(hex(&fs::read("firmware")?))')
     p.write_text(s.replace('"/run"', '"usb"').replace('"/backup','"usb').replace('"/sys/bus/nvmem/devices"', '"rtc"'))
     env = dict(os.environ, CARGO_TARGET_DIR=str(d/"target"),
                RUSTFLAGS="-Awarnings", CGO_ENABLED="0")

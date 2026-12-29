@@ -5,6 +5,7 @@ import "strings"
 // Переводим ответ после разбора протокола. Команды, коды подтверждения,
 // контрольные суммы и сами копии должны оставаться неизменными.
 var englishText = strings.NewReplacer(
+	"Проверка меню завершена. Запись не выполнялась.", "Menu check complete. Nothing was written.",
 	"Настройки не изменены. Обновите страницу и проверьте совместимость.", "No changes made. Refresh and check compatibility.",
 	"Не удалось подтвердить изменение CMOS. Проверьте состояние меню, не повторяйте запись.", "Could not verify the CMOS change. Check the menu state. Do not retry.",
 	"Значение CMOS проверено. Перезагрузите устройство и проверьте меню BIOS.", "CMOS value verified. Restart and check the BIOS menu.",
