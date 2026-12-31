@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urlsplit, parse_qs
 
 
 def require(ok, message):
@@ -101,6 +102,9 @@ def check_actions(browser, html):
     pending = []
     state = status_state = ""
     cpu = "N100"
+    drives = [dict(Port=1, Model="Private <sample>", Bytes=10**13)]
+    boot_check = "restored"
+    mask = "03"
 
     def check_state(code):
         page.wait_for_selector("#backup:enabled")
@@ -116,8 +120,8 @@ def check_actions(browser, html):
         if op == "":
             return route.fulfill(content_type="text/html; charset=utf-8", body=html)
         if op == "overview":
-            return route.fulfill(json=dict(drives=[dict(Port=1, Model="Private <sample>", Bytes=10**13)],
-                                           free=178*1024**2, check="restored",setup=True,menu=menu,
+            return route.fulfill(json=dict(drives=drives,
+                                           free=178*1024**2, check=boot_check,setup=True,menu=menu,
                                            links=[dict(Port=1,Speed="6.0",Errors=1,Reconnects=2,Observed=True)]))
         if op == "copies":
             return route.fulfill(json=[dict(role="backup", state="B", file="backup.nsr")])
@@ -131,7 +135,7 @@ def check_actions(browser, html):
             pending.append(route)
             return
         ru = {
-            "status": f"N100 SATA Recovery • 192.0.2.1\nUSB Live · FAT32 · раздел копий доступен\nIntel {cpu} · AHCI PI=0x03",
+            "status": f"N100 SATA Recovery • 192.0.2.1\nUSB Live · FAT32 · раздел копий доступен\nIntel {cpu} · AHCI PI=0x{mask}\nBoard HCN100-MI2",
             "menu-check": "Проверка меню завершена. Запись не выполнялась.",
             "restore": stub + "\n" + warning + "\nCONFIRM-" + "f"*48,
         }.get(op, "OK")
@@ -195,6 +199,7 @@ def check_actions(browser, html):
     check_state("B")
     require("backup.nsr" in page.inner_text("#files"), "named USB backup")
     require("восстановлен" in page.inner_text("#boot-check"), "verified boot result")
+    require(page.is_hidden("#success"), "one drive cannot confirm both drives")
     page.evaluate("document.execCommand = () => false")
     page.click("#report")
     page.wait_for_selector("#report-text")
@@ -238,28 +243,61 @@ def check_actions(browser, html):
         page.click("#refresh")
         check_state(status_state)
     require(commands[8:] == ["resume"] * 3, "reload or refresh repeated a command")
-    cpu = "N150"
-    page.reload()
-    page.wait_for_selector("#backup:enabled")
-    page.wait_for_function("() => document.querySelector('#boot-check').innerText.includes('Intel N150')")
-    require(page.is_visible("#backup") and page.is_hidden("#menu") and page.is_hidden("#repair"), "N150 diagnostic controls")
-    require(page.is_disabled("#fix") and page.is_disabled("#restore"), "N150 blocks both write buttons")
     # Intercept window.open locally. Never contact GitHub in tests.
-    page.evaluate("window.open = (...args) => { window.issueArgs = args }")
-    for language, template in (("ru","ru-compatibility.yml"), ("en","compatibility.yml")):
-        page.select_option("#lang", language)
-        page.click("#issue")
+    def draft(button):
+        page.evaluate("window.issueArgs = null")
+        page.click(button)
         url, target, flags = page.evaluate("window.issueArgs")
-        from urllib.parse import urlsplit, parse_qs
         parts = urlsplit(url)
         fields = parse_qs(parts.query)
         require(parts.scheme == "https" and parts.netloc == "github.com" and
                 parts.path == "/aarpro/N100-SATA-Recovery/issues/new" and
                 target == "_blank" and flags == "noopener,noreferrer", "GitHub destination")
-        require(set(fields) == {"template","title","result"} and fields["template"] == [template]
-                and "Intel N150" in fields["title"][0] and "AHCI PI 0x03" in fields["result"][0]
-                and not any(x in str(fields) for x in ("192.0.2.1","Private","root","recovery","backup.nsr")),
-                "localized issue, no personal data")
+        require(set(fields) == {"template","title","result"} and
+                not any(x in str(fields) for x in ("192.0.2.1","Private","root","recovery","backup.nsr")),
+                "GitHub issue contains only allowed fields")
+        return {k: v[0] for k,v in fields.items()}
+
+    drives.append(dict(Port=0, Model="Private", Bytes=10**13))
+    for boot_check, status_state, mask in (("pending","B","03"), ("restored","A","03"),
+                                           ("restored","B","01"), ("restored","B","03")):
+        page.click("#refresh")
+        check_state(status_state)
+        require(page.is_visible("#success") == (boot_check=="restored" and status_state=="B" and mask=="03"),
+                "success requires confirmed boot, correct descriptor and both ports")
+    page.evaluate("window.open = (...args) => { window.issueArgs = args }")
+    note = "DSM & RAID + 100% #1? Спасибо!"
+    for language, template in (("ru","ru-compatibility.yml"), ("en","compatibility.yml")):
+        page.select_option("#lang", language)
+        ru = language=="ru"
+        require(("Подтвердить успех" if ru else "Confirm success") in page.inner_text("#success-send"),
+                "localized confirmation")
+        page.fill("#success-note","  ")
+        fields = draft("#success-send")
+        heading = "**Комментарий**" if ru else "**Comment**"
+        require(fields["template"]==template and "HCN100-MI2" in fields["title"]
+                and ("Успешное" if ru else "confirmed") in fields["title"]
+                and ("оба диска" if ru else "Both SATA drives") in fields["result"]
+                and "0x01 → 0x03" in fields["result"] and heading not in fields["result"], "empty optional comment")
+        page.fill("#success-note",note)
+        body = draft("#success-send")["result"]
+        require(heading in body and body.endswith(note) and note not in draft("#issue")["result"], "isolated comment")
+        page.set_viewport_size({"width":390, "height":844})
+        require(page.locator("#success").evaluate("e => e.scrollWidth <= e.clientWidth"),"mobile success card")
+    print("GitHub success drafts OK: verified boot, two drives, mobile, RU/EN, optional comment and privacy")
+    cpu, state = "N150", "B"
+    page.reload()
+    page.wait_for_selector("#backup:enabled")
+    page.wait_for_function("() => document.querySelector('#boot-check').innerText.includes('Intel N150')")
+    require(page.is_visible("#backup") and page.is_hidden("#menu") and page.is_hidden("#repair") and
+            page.is_hidden("#success"), "N150 diagnostic controls")
+    require(page.is_disabled("#fix") and page.is_disabled("#restore"), "N150 blocks both write buttons")
+    page.evaluate("window.open = (...args) => { window.issueArgs = args }")
+    for language, template in (("ru","ru-compatibility.yml"), ("en","compatibility.yml")):
+        page.select_option("#lang", language)
+        fields = draft("#issue")
+        require(fields["template"]==template and "Intel N150" in fields["title"]
+                and "AHCI PI 0x03" in fields["result"], "localized N150 diagnostics")
     page.close()
     print("Mock panel OK: dark/light, persistence, progress, backup list, disk warning, RU/EN, cancellation, cursor, reload A/B and unknown")
 

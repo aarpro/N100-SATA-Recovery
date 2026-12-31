@@ -68,6 +68,14 @@ main{padding:18px 0 24px}
 #empty,#space,#report-note{margin-top:8px}
 #boot-check{margin:0 0 14px;padding:12px 16px;border-radius:10px;background:#fff3dc;color:#74400d}
 #boot-check.ok{color:#075d51;background:#e1f6ee}
+#success{background:#e1f6ee;border-color:#81c8b7;color:#075d51}
+#success p{margin:4px 0 14px;color:var(--ink)}
+#success label{display:block;font-weight:600;margin-bottom:5px}
+#success-note{flex:1;min-width:0}
+#success small{display:block;margin-top:8px}
+[data-theme=dark] #success{border-color:#41897a;background:var(--active);color:var(--success)}
+[data-theme=dark] #success small{color:#b0d1cb}
+[data-theme=dark] #success-note{background:#16292c;border-color:#506e72}
 #drives .copy{margin-top:10px;padding-top:10px;overflow-wrap:anywhere}
 #report-text{width:100%;height:9em;font:14px/1.5 monospace;margin-top:8px}
 .ver{text-decoration:none}.ver:hover{text-decoration:underline}
@@ -149,6 +157,7 @@ footer .row{align-items:flex-start}
  header .actions{width:100%;gap:8px}#logout{margin-left:auto}header p{font-size:12px}
  .pair{grid-template-columns:1fr;gap:10px}.choice{padding:13px}.choice p{margin:6px 0 10px}
  .status .actions{width:100%;justify-content:space-between;padding-top:6px}
+ #success-note,#success-send{flex:0 0 100%;font-size:16px}
  #signin label,#signin input{display:block;width:100%;margin:0}
  .copy .download{margin-left:34px}.signal{align-items:flex-start}
  footer .row{flex-direction:column}footer details{width:100%}
@@ -183,9 +192,19 @@ footer .row{align-items:flex-start}
 </div></section>
 <div id="tools" hidden>
 <p id="boot-check" hidden role="status"></p>
+<section class="box" id="success" hidden aria-labelledby="success-title">
+<h2 id="success-title" data-en="Second SATA port restored">Второй порт SATA восстановлен</h2>
+<p data-en="Both drives were detected after reboot. Share your result with other NAS owners.">После перезагрузки видны оба диска. Поделитесь результатом с другими владельцами NAS.</p>
+<label for="success-note" data-en="Comment (optional)">Комментарий (необязательно)</label>
+<div class="actions">
+<input id="success-note" type="text" maxlength="200" autocomplete="off" aria-describedby="success-help">
+<button id="success-send" class="primary" type="button"><span data-en="Confirm success on GitHub">Подтвердить успех на GitHub</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></button>
+</div>
+<small id="success-help" data-en="Leave out personal details. You can review the text on GitHub before posting it publicly under your username.">Не указывайте личные данные. На GitHub можно проверить текст перед публикацией. Отзыв будет виден всем под вашим именем.</small>
+</section>
 <section class="box"><div class="row"><h2 data-en="SATA ports and drives">Порты и диски SATA</h2>
 <div class="actions"><button id="report" data-en="Copy report">Скопировать отчёт</button>
-<button id="issue" data-en="Report on GitHub">Отправить на GitHub</button></div></div>
+<button id="issue" data-en="Send diagnostics">Отправить диагностику</button></div></div>
 <p class="sub" data-en="GitHub will open a draft with the diagnostic report. No BIOS files, serial numbers or network addresses are included. Review it before posting publicly.">На GitHub откроется черновик с диагностикой без файлов BIOS, серийных номеров и сетевых адресов. Проверьте текст перед публикацией. Обращение будет общедоступным.</p>
 <div id="drives"></div><p id="hint" role="status"></p>
 <div id="report-note" class="sub" role="status" hidden></div>
@@ -303,8 +322,15 @@ function bootCode(mask){
  if(code==='missing'&&(current!=='B'||mask!=='1'))return 'unverified'
  return ['restored','missing','rolled-back','pending','none','mismatch'].includes(code)?code:'unverified'
 }
+function canShareSuccess(mask){
+ return active&&cpuLabel(info.ru)==='Intel N100'&&bootCode(mask)==='restored'
+  &&[0,1].every(port=>overview.drives?.some(d=>d.Port===port))
+}
 function drawOverview(mask){
  const code=bootCode(mask),banner=el('boot-check')
+ const success=canShareSuccess(mask)
+ el('success').hidden=!success
+ if(!success)el('success-note').value=''
  const notes={
   diagnostic:tr('Intel N150 · Только диагностика и сохранение BIOS. Исправление SATA, откат и изменение меню BIOS заблокированы.','Intel N150 · Diagnostics and BIOS backup only. SATA repair, rollback and BIOS menu changes are blocked.'),
   restored:tr('Проверено после загрузки. Второй порт SATA восстановлен, доступны оба порта.','Verified after boot. The second SATA port is restored. Both ports are available.'),
@@ -315,7 +341,7 @@ function drawOverview(mask){
   pending:tr('Для проверки выключите устройство, отключите питание на минуту и загрузитесь с флешки.','To verify, shut down, disconnect power for 60 seconds and boot from USB.'),
   unknown:tr('Не удалось определить настройки SATA в прошивке (A или B).','Could not identify the firmware SATA settings (A or B).')
  }
- banner.hidden=!active||!notes[code]
+ banner.hidden=success||!active||!notes[code]
  banner.textContent=notes[code]||''
  banner.classList.toggle('ok',code==='restored'||code==='rolled-back')
  const f=overview?.free
@@ -432,18 +458,35 @@ function safeReport(){
    diagnostic:'только диагностика',restored:'второй порт восстановлен',missing:'второй порт недоступен','rolled-back':'откат проверен',pending:'ожидается',none:'нет записи',mismatch:'расхождение',unverified:'нет подтверждения',unknown:'нет данных'
   }[bootCode(mask)]:bootCode(mask))].join('\n')
 }
-function issueURL(){
+function issueURL(success=false){
  const mask=info.ru.match(/AHCI PI=0x0([13])\b/)?.[1]
- const title=[tr('Диагностика SATA','SATA diagnostics'),cpuLabel(info.ru),mask?'AHCI 0x0'+mask:''].filter(Boolean).join(' · ')
+ let title=[tr('Диагностика SATA','SATA diagnostics'),cpuLabel(info.ru),mask?'AHCI 0x0'+mask:''].filter(Boolean).join(' · ')
+ let body='```text\n'+safeReport()+'\n```'
+ if(success){
+  if(!canShareSuccess(mask))return null
+  const board=info.ru.match(/^Board (HCN100-MI2|WTR R1)$/m)?.[1]
+  title=[tr('Успешное восстановление SATA','SATA recovery confirmed'),cpuLabel(info.ru),board].filter(Boolean).join(' · ')
+  // The repair path requires PI 0x01. The next boot verifies B and PI 0x03.
+  body=[tr('После перезагрузки обнаружены оба диска SATA.','Both SATA drives were detected after reboot.'),
+   'AHCI PI 0x01 → 0x03','',body].join('\n')
+  // Indent as literal text so comments cannot create Markdown links or mentions.
+  const note=el('success-note').value.trim()
+  if(note)body+='\n\n'+tr('**Комментарий**','**Comment**')+'\n\n    '+note
+ }
  const url=new URL('https://github.com/aarpro/N100-SATA-Recovery/issues/new')
  url.searchParams.set('template',tr('ru-compatibility.yml','compatibility.yml'))
  url.searchParams.set('title',title)
- url.searchParams.set('result','```text\n'+safeReport()+'\n```')
+ url.searchParams.set('result',body)
  return url.href
 }
 el('issue').onclick=()=>{
  if(!active||locked)return
  window.open(issueURL(),'_blank','noopener,noreferrer')
+}
+el('success-send').onclick=()=>{
+ if(!active||locked)return
+ const url=issueURL(true)
+ if(url)window.open(url,'_blank','noopener,noreferrer')
 }
 el('report').onclick=async()=>{
  const area=el('report-text'), note=el('report-note'), value=safeReport()
