@@ -101,6 +101,8 @@ def check_actions(browser, html):
     menu = "idle"
     pending = []
     state = status_state = ""
+    # Distinct from words in the English title and project name.
+    mock_password = "ssh-test-" + secrets.token_hex(12)
     cpu = "N100"
     drives = [dict(Port=1, Model="Private <sample>", Bytes=10**13)]
     boot_check = "restored"
@@ -128,7 +130,7 @@ def check_actions(browser, html):
         if route.request.method == "POST":
             commands.append(op)
         if op == "resume":
-            return route.fulfill(headers={"X-BIOS-State": state}, json={"sshPassword": "recovery"})
+            return route.fulfill(headers={"X-BIOS-State": state}, json={"sshPassword": mock_password})
         if op == "progress" and route.request.method == "GET" and route.request.headers.get("x-live") == "1":
             return route.fulfill(body="read1")
         if op in ("backup", "cancel"):
@@ -156,7 +158,7 @@ def check_actions(browser, html):
     check_theme("light")
     page.select_option("#lang", "ru")
     page.wait_for_selector("#ssh-login")
-    require(page.inner_text("#ssh-password") == "recovery", "SSH password on resume")
+    require(page.inner_text("#ssh-password") == mock_password, "SSH password on resume")
     require(page.get_attribute("#theme", "aria-label") == "Включить тёмную тему", "Russian theme button")
     page.click("#theme")
     check_theme("dark")
@@ -205,7 +207,7 @@ def check_actions(browser, html):
     page.wait_for_selector("#report-text")
     report = page.input_value("#report-text")
     require("AHCI PI 0x03" in report and "SATA B" in report and
-            not any(x in report for x in ("192.0.2.1", "root", "recovery", "Private", "backup.nsr", "SHA256")),
+            not any(x in report for x in ("192.0.2.1", "root", mock_password, "Private", "backup.nsr", "SHA256")),
             "safe report fallback")
     page.evaluate("document.execCommand = cmd => cmd === 'copy'")
     page.click("#report")
@@ -254,7 +256,7 @@ def check_actions(browser, html):
                 parts.path == "/aarpro/N100-SATA-Recovery/issues/new" and
                 target == "_blank" and flags == "noopener,noreferrer", "GitHub destination")
         require(set(fields) == {"template","title","result"} and
-                not any(x in str(fields) for x in ("192.0.2.1","Private","root","recovery","backup.nsr")),
+                not any(x in str(fields) for x in ("192.0.2.1","Private","root",mock_password,"backup.nsr")),
                 "GitHub issue contains only allowed fields")
         return {k: v[0] for k,v in fields.items()}
 
