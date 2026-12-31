@@ -22,6 +22,8 @@ We changed three bytes in the firmware descriptor and disconnected power complet
 
 **Intel N150 · starting with 0.6.0-beta.8** supports SATA diagnostics and BIOS backup to USB. The tool expects AHCI `8086:54d3` and SPI `8086:54a4`. Saving a copy requires read access to the full 16 MiB chip. The tool compares two reads and verifies the saved `.nsr` file. Repair, rollback and BIOS menu changes are blocked. Tested in simulation only, pending verification on physical N150 hardware.
 
+**Report on GitHub** opens a prefilled issue in your browser. Sign in to GitHub, review the text and submit it to publish. BIOS files and raw logs are excluded. Use **Copy report** when offline.
+
 We verified the repair on a **Chatreey N100 with an HCN100-MI2 V0.3 motherboard**. The AOOSTAR R1, Topton N1, KingNovy R1 and other models can ship with different boards and firmware. A model name alone cannot establish compatibility. The tool checks the controllers and firmware descriptor on your device.
 
 If the controller already reports both ports but a drive disappears, check the drive, its power supply and its connections first. A port mask of `0x03` tells you that both ports are present. It does not tell you whether the drives work.

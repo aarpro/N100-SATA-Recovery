@@ -244,6 +244,22 @@ def check_actions(browser, html):
     page.wait_for_function("() => document.querySelector('#boot-check').innerText.includes('Intel N150')")
     require(page.is_visible("#backup") and page.is_hidden("#menu") and page.is_hidden("#repair"), "N150 diagnostic controls")
     require(page.is_disabled("#fix") and page.is_disabled("#restore"), "N150 blocks both write buttons")
+    # Intercept window.open locally. Never contact GitHub in tests.
+    page.evaluate("window.open = (...args) => { window.issueArgs = args }")
+    for language, template in (("ru","ru-compatibility.yml"), ("en","compatibility.yml")):
+        page.select_option("#lang", language)
+        page.click("#issue")
+        url, target, flags = page.evaluate("window.issueArgs")
+        from urllib.parse import urlsplit, parse_qs
+        parts = urlsplit(url)
+        fields = parse_qs(parts.query)
+        require(parts.scheme == "https" and parts.netloc == "github.com" and
+                parts.path == "/aarpro/N100-SATA-Recovery/issues/new" and
+                target == "_blank" and flags == "noopener,noreferrer", "GitHub destination")
+        require(set(fields) == {"template","title","result"} and fields["template"] == [template]
+                and "Intel N150" in fields["title"][0] and "AHCI PI 0x03" in fields["result"][0]
+                and not any(x in str(fields) for x in ("192.0.2.1","Private","root","recovery","backup.nsr")),
+                "localized issue, no personal data")
     page.close()
     print("Mock panel OK: dark/light, persistence, progress, backup list, disk warning, RU/EN, cancellation, cursor, reload A/B and unknown")
 

@@ -85,7 +85,7 @@ main{padding:18px 0 24px}
 #menu-note.warn{color:#884800}
 #menu .actions{margin-bottom:14px}
 @media(max-width:600px){#menu-state{float:none;display:block;padding-left:24px}}
-#report{padding:7px 12px;font-size:14px}
+#report,#issue{padding:7px 12px;font-size:14px}
 summary{font-weight:600;list-style:none;padding:14px 0}
 summary::-webkit-details-marker{display:none}
 summary:before{content:'';display:inline-block;width:7px;height:7px;transform:rotate(-45deg);border-right:2px solid #60808e;border-bottom:2px solid #60808e;margin:0 14px 2px 3px}
@@ -184,7 +184,9 @@ footer .row{align-items:flex-start}
 <div id="tools" hidden>
 <p id="boot-check" hidden role="status"></p>
 <section class="box"><div class="row"><h2 data-en="SATA ports and drives">Порты и диски SATA</h2>
-<button id="report" data-en="Copy report">Скопировать отчёт</button></div>
+<div class="actions"><button id="report" data-en="Copy report">Скопировать отчёт</button>
+<button id="issue" data-en="Report on GitHub">Отправить на GitHub</button></div></div>
+<p class="sub" data-en="GitHub will open a draft with the diagnostic report. No BIOS files, serial numbers or network addresses are included. Review it before posting publicly.">На GitHub откроется черновик с диагностикой без файлов BIOS, серийных номеров и сетевых адресов. Проверьте текст перед публикацией. Обращение будет общедоступным.</p>
 <div id="drives"></div><p id="hint" role="status"></p>
 <div id="report-note" class="sub" role="status" hidden></div>
 <textarea id="report-text" readonly hidden aria-label="Report / Отчёт"></textarea></section>
@@ -420,13 +422,28 @@ function safeReport(){
  const profile=raw.match(/\bprofile=(supported|read-only)\b/)?.[1]||'?'
  const ports=overview?.drives?.map(d=>d.Port).filter(p=>Number.isInteger(p)&&p>=0&&p<32)
  return ['N100 SATA Recovery '+version,'CPU '+(cpuLabel(raw)||'?'),
-  ...(n150?[raw.match(/FD SHA256=[a-f0-9]{64} SATA\[128,1fa,1fc\]=[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9]{2}/)?.[0]||'FD ?']:[]),
+  ...(n150?[raw.match(/FD SHA256=[a-f0-9]{64}\b/)?.[0]||'FD ?']:[]),
+  ...(raw.match(/^Board (?:HCN100-MI2|WTR R1)$/m)||[]),
+  ...(raw.match(/^BIOS [0-9]{2}\/[0-9]{2}\/[0-9]{4}$/m)||[]),
   'AHCI PI '+(mask?'0x0'+mask:'?'),'SATA '+(current||'?'),'SPI JEDEC '+chip+' · '+profile,
   tr('Порты с дисками ','Ports with drives ')+(ports?ports.join(', ')||'—':'?'),
   ...(overview?.links||[]).filter(l=>[0,1].includes(l.Port)&&[l.Errors,l.Reconnects].every(n=>Number.isSafeInteger(n)&&n>=0)).map(l=>'SATA '+l.Port+' · '+(['1.5','3.0','6.0'].includes(l.Speed)?l.Speed+' Gbps':'—')+tr(' · ошибок ',' · errors ')+l.Errors+tr(' · подключений повторно ',' · reconnects ')+l.Reconnects),
   tr('Проверка после загрузки ','Boot check ')+(lang==='ru'?{
    diagnostic:'только диагностика',restored:'второй порт восстановлен',missing:'второй порт недоступен','rolled-back':'откат проверен',pending:'ожидается',none:'нет записи',mismatch:'расхождение',unverified:'нет подтверждения',unknown:'нет данных'
   }[bootCode(mask)]:bootCode(mask))].join('\n')
+}
+function issueURL(){
+ const mask=info.ru.match(/AHCI PI=0x0([13])\b/)?.[1]
+ const title=[tr('Диагностика SATA','SATA diagnostics'),cpuLabel(info.ru),mask?'AHCI 0x0'+mask:''].filter(Boolean).join(' · ')
+ const url=new URL('https://github.com/aarpro/N100-SATA-Recovery/issues/new')
+ url.searchParams.set('template',tr('ru-compatibility.yml','compatibility.yml'))
+ url.searchParams.set('title',title)
+ url.searchParams.set('result','```text\n'+safeReport()+'\n```')
+ return url.href
+}
+el('issue').onclick=()=>{
+ if(!active||locked)return
+ window.open(issueURL(),'_blank','noopener,noreferrer')
 }
 el('report').onclick=async()=>{
  const area=el('report-text'), note=el('report-note'), value=safeReport()

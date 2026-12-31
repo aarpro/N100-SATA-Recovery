@@ -214,6 +214,22 @@ fn diagnose() -> Res<()> {
     } else if cpu.is_ok() {
         println!("Intel N100 · сверка дескриптора при чтении SPI");
     }
+    // Never echo arbitrary DMI strings or device identifiers into reports.
+    if let Ok(board) = text("/sys/class/dmi/id/board_name") {
+        match board.trim().to_ascii_uppercase().as_str() {
+            "HCN100-MI2" => println!("Board HCN100-MI2"),
+            "WTR R1" => println!("Board WTR R1"),
+            _ => {}
+        }
+    }
+    if let Ok(date) = text("/sys/class/dmi/id/bios_date") {
+        let date = date.trim();
+        if date.len() == 10 && date.bytes().enumerate().all(|(i,b)| {
+            if i == 2 || i == 5 { b == b'/' } else { b.is_ascii_digit() }
+        }) {
+            println!("BIOS {date}");
+        }
+    }
     let spi = pci("0x54a4");
     println!("PCI · единственный SPI 54a4={}", spi.is_ok());
     let observation = pci("0x54d3").and_then(|ahci| {
