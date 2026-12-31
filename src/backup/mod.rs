@@ -17,6 +17,7 @@ pub enum Origin {
     Legacy = 6,
     LiveDummy = 7,
     DummyLegacy = 8,
+    DiagnosticN150 = 9,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -58,6 +59,22 @@ pub trait Reader {
     fn check(&mut self, parent: &Path) -> Result<Context>;
     /// Each call must initiate a fresh, unrestricted full-chip read.
     fn read_full(&mut self, pass: u8) -> Result<Vec<u8>>;
+}
+// Diagnostic copies cannot be opened with a LiveFlashrom (repair) context.
+fn validate_copy(data: &[u8], c: Context) -> Result<State> {
+    if c.origin != Origin::DiagnosticN150 {
+        return validate(data);
+    }
+    if data.len() != FULL {
+        return Err(Error::Length);
+    }
+    if data[0x10..0x14] != [0x5a, 0xa5, 0xf0, 0x0f] {
+        return Err(Error::Unknown);
+    }
+    if data[SIZE..].iter().all(|&v| v == 0xff) || data[SIZE..].iter().all(|&v| v == 0) {
+        return Err(Error::Blank);
+    }
+    Ok(State::Unknown)
 }
 fn validate(data: &[u8]) -> Result<State> {
     if data.len() != FULL {
@@ -139,7 +156,7 @@ fn decode(v: &[u8], c: Context) -> Result<Receipt> {
     let data = &v[HEADER..HEADER + FULL];
     Ok(Receipt {
         context: c,
-        state: validate(data)?,
+        state: validate_copy(data, c)?,
         full_sha256: hash(data),
         descriptor_sha256: hash(&data[..SIZE]),
     })
@@ -190,7 +207,7 @@ fn run(r: &mut impl Reader, parent: &Path, store: &mut impl Store) -> Result<Rec
     let c = r.check(parent)?;
     identity(c)?;
     let first = r.read_full(1)?;
-    validate(&first)?;
+    validate_copy(&first, c)?;
     same(r, parent, c)?;
     let second = r.read_full(2)?;
     if second.len() != FULL {

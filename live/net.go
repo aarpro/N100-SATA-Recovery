@@ -92,6 +92,10 @@ func listCopies(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		b := exactBackup(id)
+		if role == "backup" && b != nil && b[8] == 9 {
+			out = append(out, map[string]string{"role": role, "file": entry.Name(), "state": "N150"})
+			continue
+		}
 		if b == nil || (role == "simulation" && b[8] != 7) || (role != "simulation" && b[8] != 4) {
 			continue
 		}

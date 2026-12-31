@@ -22,6 +22,8 @@ If SFDP is unavailable, inconsistent or incompatible, you can still save the cur
 
 The four factory images we examined for the N100 have identical first 4,096 bytes. The full images differ. **Never flash one board with another board’s firmware.** This profile does not cover the Intel N150.
 
+**Intel N150 · starting with 0.6.0-beta.8** supports SATA diagnostics and BIOS backup to USB. The tool expects AHCI `8086:54d3` and SPI `8086:54a4`. Saving a copy requires read access to the full 16 MiB chip. The tool compares two reads and verifies the saved `.nsr` file. Repair, rollback and BIOS menu changes are blocked. Tested in simulation only, pending verification on physical N150 hardware.
+
 | Configuration | SHA-256 of the first 4,096 bytes |
 |---|---|
 | A · Original | `1c893a3108aae0d358ff3cd54335dd2fad3e1938d8102ab83ffa8663753ce6b4` |

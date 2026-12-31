@@ -70,7 +70,7 @@ checksum = "e20f57f9918e5bd7bc58c22cdd70a6afc7375d4dd9683af5f2b34bd3d2bba619"
 
 [[package]]
 name = "n100-sata-recovery"
-version = "0.6.0-beta.7"
+version = "0.6.0-beta.8"
 dependencies = [
  "libc",
  "lzma-rust2",

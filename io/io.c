@@ -102,6 +102,21 @@ static volatile uint8_t *mapbar(const char *bdf, bool sata, bool writing, bool s
     // Refuse accidental direct hardware use of the internal pipe protocol.
     // This is an interlock, not a security boundary against a privileged user.
     if (writing) {
+        // Independent, fail-closed check before any writable hardware mapping.
+        FILE *cpu = fopen("/proc/cpuinfo", "r");
+        if (!cpu) return NULL;
+        char line[1024];
+        bool n100 = false;
+        while (fgets(line, sizeof line, cpu)) {
+            if (strncmp(line, "model name", 10)) continue;
+            if (strstr(line, "Intel") && !strstr(line, "N150")) {
+                for (char *p = strtok(line, " \t\r\n"); p; p = strtok(NULL, " \t\r\n"))
+                    if (!strcmp(p, "N100")) n100 = true;
+            }
+            break;
+        }
+        fclose(cpu);
+        if (!n100) return NULL;
         char exe[4096], proc[64];
         snprintf(proc,sizeof proc,"/proc/%ld/exe",(long)getppid());
         ssize_t size=readlink(proc,exe,sizeof(exe)-1);

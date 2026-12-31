@@ -43,9 +43,19 @@ pub(super) fn publish(staging: &Path, target: &Path) -> backup::Result<()> {
     }
 }
 
-pub(super) fn require_cpu() -> Res<()> {
+// Only diagnostic reads and standalone copies may use the N150 path.
+pub(super) fn read_origin() -> Res<Origin> {
     let cpu = cpu_name()?;
-    if !cpu.contains("Intel") || !cpu.split_whitespace().any(|part| part == "N100") {
+    let has = |model: &str| cpu.split_whitespace().any(|w| w == model);
+    match (cpu.contains("Intel"), has("N100"), has("N150")) {
+        (true, true, false) => Ok(Origin::LiveFlashrom),
+        (true, false, true) => Ok(Origin::DiagnosticN150),
+        _ => Err("Требуется Intel N100 / N150".into()),
+    }
+}
+
+pub(super) fn require_cpu() -> Res<()> {
+    if read_origin()? != Origin::LiveFlashrom {
         return Err("Требуется Intel N100".into());
     }
     Ok(())
@@ -71,7 +81,7 @@ fn read_record(path: &str, bdf: &str) -> Res<u32> {
 }
 
 fn capture_pi() -> Res<()> {
-    require_cpu()?;
+    read_origin()?;
     let bdf = pci("0x54d3")?;
     let driver = format!("/sys/bus/pci/devices/{bdf}/driver");
     if Path::new(&driver).try_exists()? {
@@ -198,8 +208,10 @@ fn identify(spi: &str) -> Res<bool> {
 }
 
 fn diagnose() -> Res<()> {
-    let cpu = require_cpu();
-    if cpu.is_ok() {
+    let cpu = read_origin();
+    if matches!(&cpu, Ok(Origin::DiagnosticN150)) {
+        println!("Intel N150 · только чтение");
+    } else if cpu.is_ok() {
         println!("Intel N100 · сверка дескриптора при чтении SPI");
     }
     let spi = pci("0x54a4");
@@ -217,13 +229,26 @@ fn diagnose() -> Res<()> {
         Ok(v) => println!("AHCI PI={v:#010x} · вне профиля"),
         Err(e) => println!("AHCI PI недоступна: {e}"),
     }
-    cpu?;
+    let origin = cpu?;
     let spi = spi?;
     if !matches!(observation, Ok(1 | 3)) {
         println!("Резервная копия не требует чтения маски SATA");
     }
     let flags = String::from_utf8(call("status", &spi, Path::new("/"), None)?)?;
     println!("{flags}");
+    if origin == Origin::DiagnosticN150 {
+        if flags.split_whitespace().any(|f| f == "read=1") {
+            let sector = call("read-sector", &spi, Path::new("/"), None)?;
+            if sector.len() != SIZE || sector != call("read-sector", &spi, Path::new("/"), None)? {
+                return Err("SPI read mismatch".into());
+            }
+            println!("FD SHA256={} SATA[128,1fa,1fc]={:02x}/{:02x}/{:02x}",
+                hex(&sector), sector[0x128], sector[0x1fa], sector[0x1fc]);
+            let report = String::from_utf8(call("identify", &spi, Path::new("/"), None)?)?;
+            println!("SPI · {}", report.replace("profile=supported", "profile=read-only"));
+        }
+        return Ok(());
+    }
     if flags.split_whitespace().any(|f| f == "read=1")
         && identify(&spi)?
         && flags.split_whitespace().any(|f| f == "enable_on_write=1")
@@ -302,7 +327,12 @@ fn physical(op: &str) -> Res<()> {
     if op == "diagnose" {
         return diagnose();
     }
-    require_cpu()?;
+    let origin = if op == "backup" {
+        read_origin()?
+    } else {
+        require_cpu()?;
+        Origin::LiveFlashrom
+    };
     let spi = pci("0x54a4")?;
     let ahci = pci("0x54d3")?;
     if op == "boot-state" {
@@ -317,13 +347,15 @@ fn physical(op: &str) -> Res<()> {
         }
     };
     let flags = String::from_utf8(call("status", &spi, Path::new("/"), None)?)?;
-    println!("Intel N100 · {flags}");
+    let model = if origin == Origin::DiagnosticN150 { "N150" } else { "N100" };
+    println!("Intel {model} · {flags}");
     let mut s = live_session(spi, ahci, ports)?;
+    s.ctx.origin = origin;
     if !flags.split_whitespace().any(|v| v == "read=1") {
         return Err("SPI read blocked".into());
     }
     // Reject unsupported writes before creating a journal or prompting.
-    if !identify(&s.spi)? && op != "backup" {
+    if origin != Origin::DiagnosticN150 && !identify(&s.spi)? && op != "backup" {
         return Err("Доступно только сохранение копии BIOS.".into());
     }
     if op == "backup" {

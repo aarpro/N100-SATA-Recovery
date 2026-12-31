@@ -222,7 +222,13 @@ impl Session {
         if self.dummy() {
             return Ok(());
         }
-        live::require_cpu()?;
+        if self.ctx.origin == Origin::DiagnosticN150 {
+            if self.ports != live::BACKUP_ONLY || live::read_origin()? != self.ctx.origin {
+                return Err("N150: read only".into());
+            }
+        } else {
+            live::require_cpu()?;
+        }
         let check_pi = self.ports != live::BACKUP_ONLY;
         if id()? != self.ctx.device
             || pci("0x54a4")? != self.spi
@@ -407,6 +413,9 @@ fn journal(s: &Session, path: &Path, log: &mut File, line: &str) -> Res<()> {
     record(log, line)
 }
 fn execute(s: &mut Session, n: &str, action: Action) -> Res<()> {
+    if s.ctx.origin == Origin::DiagnosticN150 && !matches!(action, Action::Backup) {
+        return Err("N150: read only".into());
+    }
     name(n)?;
     let file = s.dir.join(format!("{n}.nsr"));
     s.check_now()?;

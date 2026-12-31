@@ -100,6 +100,7 @@ def check_actions(browser, html):
     menu = "idle"
     pending = []
     state = status_state = ""
+    cpu = "N100"
 
     def check_state(code):
         page.wait_for_selector("#backup:enabled")
@@ -130,7 +131,7 @@ def check_actions(browser, html):
             pending.append(route)
             return
         ru = {
-            "status": "N100 SATA Recovery • 192.0.2.1\nUSB Live · FAT32 · раздел копий доступен\nIntel N100 · AHCI PI=0x03",
+            "status": f"N100 SATA Recovery • 192.0.2.1\nUSB Live · FAT32 · раздел копий доступен\nIntel {cpu} · AHCI PI=0x03",
             "menu-check": "Проверка меню завершена. Запись не выполнялась.",
             "restore": stub + "\n" + warning + "\nCONFIRM-" + "f"*48,
         }.get(op, "OK")
@@ -237,6 +238,12 @@ def check_actions(browser, html):
         page.click("#refresh")
         check_state(status_state)
     require(commands[8:] == ["resume"] * 3, "reload or refresh repeated a command")
+    cpu = "N150"
+    page.reload()
+    page.wait_for_selector("#backup:enabled")
+    page.wait_for_function("() => document.querySelector('#boot-check').innerText.includes('Intel N150')")
+    require(page.is_visible("#backup") and page.is_hidden("#menu") and page.is_hidden("#repair"), "N150 diagnostic controls")
+    require(page.is_disabled("#fix") and page.is_disabled("#restore"), "N150 blocks both write buttons")
     page.close()
     print("Mock panel OK: dark/light, persistence, progress, backup list, disk warning, RU/EN, cancellation, cursor, reload A/B and unknown")
 
@@ -314,8 +321,8 @@ def scenario(root, boot, descriptor, old):
             client.close()
             return body
 
-        require(b"0.6.0-beta.7" in request("status"), "Live")
-        require(b"0.6.0-beta.7" in request("status", host="10.0.2.15:3333"), "IPv4")
+        require(b"0.6.0-beta.8" in request("status"), "Live")
+        require(b"0.6.0-beta.8" in request("status", host="10.0.2.15:3333"), "IPv4")
         require(b'id="signin"' in request("", host="10.0.2.15:3333"), "IPv4 login form")
         request("status", expected=403, host="10.0.2.15:4333")
         request("progress", expected=204)
