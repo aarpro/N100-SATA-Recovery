@@ -393,20 +393,20 @@ function drawPorts(mask){
 }
 function drawMenu(){
  const mode=overview?.menu?.split(' ')[0]||'unavailable'
- const on=mode==='restore'||mode==='manual', can=mode==='restore'||mode==='enable'
+ const on=mode==='restore'||mode==='manual', can=!n150&&(on||mode==='enable')
  const verified=on||can||['changed','identity','backup','usb'].includes(mode)||mode.startsWith('rtc-')
  const state=el('menu-state'), actionButton=el('menu-action'), check=el('menu-check')
  state.textContent=on?tr('Расширенное меню включено','Advanced menu enabled'):mode==='enable'?tr('Стандартное меню','Standard menu'):mode==='idle'?tr('Не проверено','Not checked'):tr('Запись недоступна','Write unavailable')
  state.classList.toggle('on',on)
  actionButton.hidden=!can
- actionButton.textContent=on?tr('Вернуть стандартное меню','Restore standard menu'):tr('Включить расширенное меню','Enable advanced menu')
+ actionButton.textContent=mode==='manual'?tr('Отключить расширенное меню','Disable advanced menu'):on?tr('Вернуть стандартное меню','Restore standard menu'):tr('Включить расширенное меню','Enable advanced menu')
  check.textContent=mode==='idle'?tr('Проверить BIOS','Check BIOS'):tr('Проверить снова','Check again')
  check.classList.toggle('primary',!can)
  const reason={
   idle:tr('Проверка прочитает прошивку и проверит доступ к CMOS. Настройки не изменятся.','Check the firmware and CMOS access without changing any settings.'),
   enable:tr('Перед включением исходное значение CMOS будет сохранено на флешке в menu.cm01.','The original CMOS value will be saved to menu.cm01 on the USB drive before activation.'),
   restore:tr('После перезагрузки откройте Advanced → Crb Advanced / Crb Chipset. Исходное значение сохранено.','After restarting, open Advanced → Crb Advanced / Crb Chipset. The original value is saved.'),
-  manual:tr('Повторное включение не требуется. На флешке нет файла menu.cm01 с исходным значением для возврата.','No action needed. This USB drive has no menu.cm01 file containing the original value for restore.'),
+  manual:tr('На флешке нет menu.cm01. Отключение заменит 0x5A на 0x00 в ячейке CMOS 0x6F. Исходное значение неизвестно.','No menu.cm01 on this USB drive. Disabling the menu changes CMOS 0x6F from 0x5A to 0x00. The original value is unknown.'),
   changed:tr('Значение CMOS изменилось и не совпадает с сохранённым.','The CMOS value has changed since the backup.'),
   blocked:tr('Проверьте флешку и завершите проверку SATA.','Check USB storage and finish SATA verification.'),
   busy:tr('Устройство занято. Дождитесь окончания операции.','Device busy. Wait for the operation to finish.'),
@@ -429,14 +429,16 @@ function drawMenu(){
  }
  el('menu-firmware').hidden=!verified
  el('menu-note').textContent=reason[mode]||tr('Проверка прервана. Обновите данные устройства.','Check interrupted. Refresh device status.')
- el('menu-note').classList.toggle('warn',!can&&!on&&mode!=='idle')
+ el('menu-note').classList.toggle('warn',mode==='manual'||(!can&&!on&&mode!=='idle'))
  el('setup').hidden=!overview?.setup||overview?.check==='pending'
 }
 el('menu-action').onclick=()=>{
  const status=overview?.menu||'', mode=status.split(' ')[0]
- if(!['enable','restore'].includes(mode))return
- const question=tr('Изменится один байт CMOS (0x6F). Сама прошивка останется прежней. При несовместимости устройство может не загрузиться. Продолжить?','This changes one CMOS byte (0x6F) and leaves the firmware intact. An incompatible device may fail to boot. Continue?')
- if(window.confirm(el('menu-action').textContent+'\n\n'+question))send('menu-'+mode,'CMOS '+status)
+ if(!active||locked||n150||!['enable','restore','manual'].includes(mode))return
+ const manual=mode==='manual'
+ const question=manual?el('menu-note').textContent:tr('Изменится один байт CMOS (0x6F).','This changes one CMOS byte (0x6F).')
+ const warning=tr('Сама прошивка останется прежней. При несовместимости устройство может не загрузиться. Продолжить?','The firmware stays intact. An incompatible device may fail to boot. Continue?')
+ if(window.confirm(el('menu-action').textContent+'\n\n'+question+'\n'+warning))send(manual?'menu-disable':'menu-'+mode,'CMOS '+status)
 }
 el('setup').onclick=()=>{if(window.confirm(tr('Перезагрузить устройство для входа в BIOS?','Restart the device into BIOS setup?')))send('setup')}
 // Build a new report from known codes only. No raw diagnostics, drive names,
@@ -691,7 +693,7 @@ async function send(op,body='',filename=''){
  }else if(op==='backup'&&r.ok&&verified&&!message.ru.includes('СТОП')){
   summary={ru:'Копия BIOS сохранена на флешке. Контрольная сумма SHA-256 проверена.',en:'BIOS saved to USB. SHA-256 checksum verified.'}
  }
- if(active&&!action&&(['backup','cancel','cycle','menu-check','menu-enable','menu-restore'].includes(op)||op.startsWith('CONFIRM-')))await copies()
+ if(active&&!action&&(['backup','cancel','cycle','menu-check','menu-enable','menu-restore','menu-disable'].includes(op)||op.startsWith('CONFIRM-')))await copies()
  if(op==='menu-check'&&message.ru==='Проверка меню завершена. Запись не выполнялась.'){
   show({ru:'',en:''})
   el('menu').scrollIntoView({block:'nearest'})

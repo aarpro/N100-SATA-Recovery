@@ -108,9 +108,9 @@ func menuStatus() string {
 }
 
 func menuCommand(op string, data []byte) string {
-	want := strings.TrimPrefix(op, "menu-")
+	want := map[string]string{"menu-enable": "enable", "menu-restore": "restore", "menu-disable": "manual"}[op]
 	status := menuOverview()
-	if (want != "enable" && want != "restore") || !strings.HasPrefix(status, want+" ") || string(data) != "CMOS "+status {
+	if want == "" || !strings.HasPrefix(status, want+" ") || string(data) != "CMOS "+status {
 		return "Настройки не изменены. Обновите страницу и проверьте совместимость."
 	}
 	lastMenu = ""

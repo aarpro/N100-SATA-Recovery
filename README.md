@@ -41,7 +41,9 @@ After you boot from the same USB drive, the panel checks the firmware (A or B) a
 
 The panel shows link speed and warnings from the current boot log.
 
-**Advanced BIOS menu** is experimental and independent of SATA repair. Select **Check BIOS** to check the SATA descriptor, both menu conditions and CMOS access without writing. The check is independent of the manufacturer and BIOS date. Keep `menu.cm01` on the USB drive to restore the original value. The menu was opened manually on one Chatreey N100. The utility’s write and restore controls have only been tested in simulation. Operation on other devices is untested and not guaranteed.
+**Advanced BIOS menu** is experimental and available only on N100. **Check BIOS** verifies compatibility without writing. When enabling the menu, the tool saves the original value to `menu.cm01` on the USB drive. **Restore standard menu** restores that value.
+
+If the menu was enabled manually and the file is absent, select **Disable advanced menu** after checking compatibility. After confirmation, the tool changes CMOS byte `0x6F` from `0x5A` to `0x00`. The original value is unknown in this case. Corrupt backups and backups from another device block changes. Restart and check the menu. These controls have only been tested in simulation. SATA repair works independently.
 
 **A** is the original configuration. **B** enables the second SATA port. **Roll back SATA** restores A. The second port may disappear again after a rollback.
 

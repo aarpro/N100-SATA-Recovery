@@ -2,6 +2,8 @@
 use crate::hash;
 pub const INDEX: u8 = 0x6f;
 pub const ON: u8 = 0x5a;
+// Explicitly clear the verified menu flag. This is not a factory backup.
+pub const OFF: u8 = 0x00;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Check,
@@ -119,6 +121,32 @@ pub fn execute(
     if s.load()? != Some(expected) {
         return Err(Failure::Backup);
     }
+    write_verified(s, id, before, after)
+}
+
+/// Only for an already active menu with a positively absent record.
+/// A damaged or foreign record must never fall back to this operation.
+pub fn disable_without_backup(
+    s: &mut impl Session,
+    confirm: impl FnOnce(Id, u8, u8) -> bool,
+) -> Result<Outcome, Failure> {
+    let id = s.evidence()?.validate()?;
+    if s.read(INDEX)? != ON {
+        return Err(Failure::Changed);
+    }
+    if s.load()?.is_some() {
+        return Err(Failure::Backup);
+    }
+    if !confirm(id, ON, OFF) {
+        return Err(Failure::Confirmation);
+    }
+    if s.load()?.is_some() {
+        return Err(Failure::Backup);
+    }
+    write_verified(s, id, ON, OFF)
+}
+
+fn write_verified(s: &mut impl Session, id: Id, before: u8, after: u8) -> Result<Outcome, Failure> {
     if s.evidence()?.validate()? != id || s.read(INDEX)? != before {
         return Err(Failure::Changed);
     }

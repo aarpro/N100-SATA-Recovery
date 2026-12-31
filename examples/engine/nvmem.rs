@@ -271,8 +271,10 @@ impl bios::Session for Rtc {
     }
     fn load(&mut self) -> Result<Option<Record>, Failure> {
         let path = Path::new(SAVE);
-        if !path.try_exists().map_err(|_| Failure::Backup)? {
-            return Ok(None);
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Ok(m) if m.is_file() => {}
+            _ => return Err(Failure::Backup),
         }
         let r: Record = bounded(path, 102)
             .map_err(|_| Failure::Backup)?
@@ -367,13 +369,25 @@ fn run_menu(op: &str) -> Res<()> {
     if ack != format!("CMOS {kind} {challenge}") {
         return Err("confirmation".into());
     }
-    let (action, after) = match (op, kind, saved) {
-        ("menu-enable", "enable", _) => (bios::Action::Enable, ON),
-        ("menu-restore", "restore", Some(r)) => (bios::Action::Restore, r[37]),
+    let key = rtc.key;
+    rtc.confirmed = true;
+    let (result, after) = match (op, kind, saved) {
+        ("menu-disable", "manual", None) => (
+            bios::disable_without_backup(&mut rtc, |id, from, to| {
+                id == key && from == before && to == bios::OFF
+            }),
+            bios::OFF,
+        ),
+        ("menu-enable", "enable", _) => (
+            bios::execute(&mut rtc, bios::Action::Enable, |r| r.before == before && r.after == ON),
+            ON,
+        ),
+        ("menu-restore", "restore", Some(old)) => (
+            bios::execute(&mut rtc, bios::Action::Restore, |r| r.before == before && r.after == old[37]),
+            old[37],
+        ),
         _ => return Err("stale".into()),
     };
-    rtc.confirmed = true;
-    let result = bios::execute(&mut rtc, action, |r| r.before == before && r.after == after);
     if result != Ok(bios::Outcome::Verified(after)) {
         return Err("unverified".into());
     }

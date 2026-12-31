@@ -169,14 +169,30 @@ def check_actions(browser, html):
     require(page.locator(".ver").get_attribute("href").endswith("/releases"),"project link")
     page.click("#menu summary")
     require(page.is_visible("#setup") and page.is_hidden("#menu-action"),"no unverified action")
-    for menu, label in (("forms", "Crb Advanced"), ("rtc-missing", "cmos_nvram0"), ("manual fake", "Повторное включение"), ("enable fake", "Перед включением")):
+    for menu, label in (("forms", "Crb Advanced"), ("rtc-missing", "cmos_nvram0"), ("manual fake", "0x00"), ("enable fake", "Перед включением")):
         page.click("#menu-check")
         page.locator("#menu-note").filter(has_text=label).wait_for()
         check_state("")
         if menu.startswith("manual"):
             require("Расширенное меню включено" in page.inner_text("#menu-state"), "already enabled without USB backup")
+            for language, caption in (("ru","Отключить расширенное меню"),("en","Disable advanced menu")):
+                page.select_option("#lang",language)
+                require(page.inner_text("#menu-action")==caption,"localized disable button")
+                messages = []
+                def cancel_disable(dialog):
+                    messages.append(dialog.message)
+                    dialog.dismiss()
+                page.once("dialog",cancel_disable)
+                page.click("#menu-action")
+                require(len(messages)==1 and all(x in messages[0] for x in (caption,"menu.cm01","0x6F","0x5A","0x00")),
+                        "disable warning and cancellation")
+            page.select_option("#lang","ru")
+            page.once("dialog",lambda dialog: dialog.accept())
+            page.click("#menu-action")
+            page.wait_for_selector("#backup:enabled")
+            require(commands.count("menu-disable")==1, "one explicit disable request")
         require(page.is_visible("#menu-firmware") == (menu!="forms"), "firmware vs RTC")
-        require(page.is_visible("#menu-action") == menu.startswith("enable"), "verified BIOS controls")
+        require(page.is_visible("#menu-action") == menu.startswith(("enable","manual")), "verified BIOS controls")
     page.select_option("#lang", "en")
     require("Enable advanced menu" in page.inner_text("#menu-action"),"English BIOS controls")
     page.select_option("#lang", "ru")
@@ -234,7 +250,7 @@ def check_actions(browser, html):
     page.wait_for_selector("#progress", state="hidden")
     check_state("B")
     require("Отменено до записи" in page.inner_text("#out"), "cancellation completed")
-    require(commands == ["resume"] + ["menu-check"]*4 + ["backup", "restore", "cancel"], "unexpected request")
+    require(commands == ["resume"] + ["menu-check"]*3 + ["menu-disable","menu-check","backup","restore","cancel"], "unexpected request")
     # Reload restores only the verified state returned by the service for this boot.
     page.emulate_media(color_scheme="light")
     for state in ("B", "A", ""):
@@ -244,7 +260,7 @@ def check_actions(browser, html):
     for status_state in ("A", "B", ""):
         page.click("#refresh")
         check_state(status_state)
-    require(commands[8:] == ["resume"] * 3, "reload or refresh repeated a command")
+    require(commands[9:] == ["resume"] * 3, "reload or refresh repeated a command")
     # Intercept window.open locally. Never contact GitHub in tests.
     def draft(button):
         page.evaluate("window.issueArgs = null")
@@ -386,6 +402,7 @@ def scenario(root, boot, descriptor, old):
         request("menu-check", expected=403)
         request("menu-enable", expected=403)
         request("menu-restore", expected=403)
+        request("menu-disable", expected=403)
         request("overview", expected=403)
         request("resume", expected=403)
         request("access", expected=403)
@@ -518,6 +535,7 @@ def scenario(root, boot, descriptor, old):
         require("Запись не выполнялась" in request("menu-check").decode(),"read-only check")
         require(json.loads(request("overview"))["menu"] in ("cpu","pci"),"reject unsupported guest")
         require("не изменены" in request("menu-enable", b"CMOS enable fake").decode(), "no RTC changes")
+        require("не изменены" in request("menu-disable", b"CMOS manual fake").decode(), "no unverified disable")
         if boot == "BIOS":
             require(not overview["setup"],"legacy setup")
         request("reboot" if boot == "UEFI" else "poweroff")

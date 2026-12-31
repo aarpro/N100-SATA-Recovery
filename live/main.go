@@ -396,7 +396,7 @@ func operation(owner, op string, data []byte) string {
 		menuStatus()
 		return "Проверка меню завершена. Запись не выполнялась."
 	}
-	if (op == "menu-enable" || op == "menu-restore") && owner != "" {
+	if (op == "menu-enable" || op == "menu-restore" || op == "menu-disable") && owner != "" {
 		return menuCommand(op,data)
 	}
 	if (op == "poweroff" || op == "reboot" || op == "setup") && owner != "" {

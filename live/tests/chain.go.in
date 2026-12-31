@@ -36,8 +36,8 @@ func TestChain(t *testing.T) {
 	_, lan, _ = net.ParseCIDR("192.168.3.0/24")
 	session, next = token(), token()
 	var lastState string
-	post := func(op string) string {
-		r := httptest.NewRequest("POST", "http://nas-recovery.local:3333/"+op, nil)
+	postData := func(op string, data []byte) string {
+		r := httptest.NewRequest("POST", "http://nas-recovery.local:3333/"+op, bytes.NewReader(data))
 		r.RemoteAddr = "192.168.3.4:8899"
 		r.Header.Set("Origin", "http://nas-recovery.local:3333")
 		r.Header.Set("X-Live", "1")
@@ -54,6 +54,7 @@ func TestChain(t *testing.T) {
 		lastState = w.Header().Get("X-BIOS-State")
 		return w.Body.String()
 	}
+	post := func(op string) string { return postData(op,nil) }
 	const diskWarning = "Внимание! Обнаружены SATA-диски."
 	connected := false
 	checkWarning := func(reply string) {
@@ -121,6 +122,36 @@ func TestChain(t *testing.T) {
 	expect(menuCommand("menu-enable",[]byte("CMOS "+menuOverview())),"не изменены")
 	_, backupErr := os.Stat("usb/menu.cm01")
 	check(bytes.Equal(read(cell),manual) && os.IsNotExist(backupErr),"no write, no invented backup")
+	disable := []byte("CMOS "+menuOverview())
+	expect(post("menu-disable"),"не изменены")
+	put("firmware", []byte("different"))
+	expect(postData("menu-disable",disable),"Не удалось")
+	check(bytes.Equal(read(cell),manual),"refuse changed firmware")
+	put("firmware", []byte("first"))
+	disable = []byte("CMOS "+menuStatus())
+	put("usb/menu.cm01",[]byte("tamper"))
+	expect(postData("menu-disable",disable),"Не удалось")
+	check(menuStatus()=="backup" && bytes.Equal(read(cell),manual),"broken backup is not absent")
+	os.Remove("usb/menu.cm01")
+	disable = []byte("CMOS "+menuStatus())
+	put(cell,base)
+	expect(postData("menu-disable",disable),"Не удалось")
+	check(bytes.Equal(read(cell),base),"changed CMOS preserved")
+	put(cell,manual)
+	disable = []byte("CMOS "+menuStatus())
+	expect(postData("menu-disable",disable),"CMOS проверено")
+	off := bytes.Clone(base)
+	off[0x61]=0
+	_, backupErr = os.Stat("usb/menu.cm01")
+	check(bytes.Equal(read(cell),off) && os.IsNotExist(backupErr),"disable changed one byte, no invented backup")
+	expect(postData("menu-disable",disable),"не изменены")
+	expect(postData("menu-enable",[]byte("CMOS "+menuOverview())),"CMOS проверено")
+	check(bytes.Equal(read(cell),manual) && read("usb/menu.cm01")[37]==0,"re-enable backs up zero")
+	expect(postData("menu-disable",[]byte("CMOS "+menuOverview())),"не изменены")
+	expect(postData("menu-restore",[]byte("CMOS "+menuOverview())),"CMOS проверено")
+	check(bytes.Equal(read(cell),off),"restore after disable")
+	os.Remove("usb/menu.cm01")
+	t.Log("CMOS manual disable 5A -> 00, re-enable, restore, stale and damaged copy refusals: PASS")
 	put(cell,base)
 	lastMenu=""
 	check(menuOverview()=="idle","menu probe must be explicit")
@@ -138,6 +169,8 @@ func TestChain(t *testing.T) {
 	expect(menuCommand("menu-enable",enable),"не изменены")
 	put("identity",[]byte("2"))
 	check(menuStatus()=="backup","foreign menu backup")
+	expect(postData("menu-disable",disable),"не изменены")
+	check(bytes.Equal(read(cell),targetMenu),"foreign backup blocks disable")
 	put("identity",[]byte("1"))
 	restart("return", "1")
 	expect(menuCommand("menu-restore",[]byte("CMOS "+menuStatus())),"CMOS проверено")
